@@ -92,7 +92,7 @@ def _log_usage(
 def _ensure_conversation(workspace_id: str, conversation_id: Optional[str], title_seed: str) -> str:
     if conversation_id:
         existing = fetch_one(
-            "SELECT id FROM conversations WHERE id = ? AND workspace_id = ?",
+            "SELECT id FROM conversations WHERE id = ? AND workspace_id = ? AND is_deleted = 0",
             (conversation_id, workspace_id),
         )
         if existing:
@@ -227,7 +227,7 @@ def list_conversations(x_workspace_id: Optional[str] = Header(default=None)) -> 
         SELECT id, title, message_count, total_tokens_in, total_tokens_out,
                total_cost_usd, created_at, updated_at
         FROM conversations
-        WHERE workspace_id = ?
+        WHERE workspace_id = ? AND is_deleted = 0
         ORDER BY updated_at DESC
         LIMIT 50
         """,
@@ -246,12 +246,21 @@ def list_conversations(x_workspace_id: Optional[str] = Header(default=None)) -> 
 
 @app.delete("/api/py/conversations")
 def clear_all_conversations(x_workspace_id: Optional[str] = Header(default=None)) -> dict:
-    """WhatsApp-style 'Clear all chats' — resets ONLY the caller's isolated workspace."""
+    """WhatsApp-style 'Clear all chats' (soft delete).
+
+    Hides all chats from the caller's private sidebar immediately while
+    preserving anonymized usage/cost/feedback records for global billing analytics.
+    """
     ws = _safe_workspace(x_workspace_id)
-    count_row = fetch_one("SELECT COUNT(*) AS cnt FROM conversations WHERE workspace_id = ?", (ws,))
+    count_row = fetch_one(
+        "SELECT COUNT(*) AS cnt FROM conversations WHERE workspace_id = ? AND is_deleted = 0",
+        (ws,),
+    )
     deleted_count = int(count_row["cnt"]) if count_row else 0
-    for tbl in ("feedback_events", "sentiment_logs", "usage_logs", "resume_analyses", "messages", "conversations"):
-        execute(f"DELETE FROM {tbl} WHERE workspace_id = ?", (ws,))
+    execute(
+        "UPDATE conversations SET is_deleted = 1, updated_at = ? WHERE workspace_id = ? AND is_deleted = 0",
+        (_now_iso(), ws),
+    )
     return {"cleared": True, "deleted_conversations": deleted_count}
 
 
@@ -262,7 +271,7 @@ def get_conversation(
 ) -> dict:
     ws = _safe_workspace(x_workspace_id)
     conv = fetch_one(
-        "SELECT * FROM conversations WHERE id = ? AND workspace_id = ?",
+        "SELECT * FROM conversations WHERE id = ? AND workspace_id = ? AND is_deleted = 0",
         (conversation_id, ws),
     )
     if not conv:
@@ -309,16 +318,18 @@ def delete_conversation(
     conversation_id: str,
     x_workspace_id: Optional[str] = Header(default=None),
 ) -> dict:
+    """Soft-delete a single chat from the user's sidebar (preserves cost/analytics)."""
     ws = _safe_workspace(x_workspace_id)
     existing = fetch_one(
-        "SELECT id FROM conversations WHERE id = ? AND workspace_id = ?",
+        "SELECT id FROM conversations WHERE id = ? AND workspace_id = ? AND is_deleted = 0",
         (conversation_id, ws),
     )
     if not existing:
         raise HTTPException(status_code=404, detail="Conversation not found")
-    for tbl in ("feedback_events", "sentiment_logs", "usage_logs", "resume_analyses", "messages"):
-        execute(f"DELETE FROM {tbl} WHERE conversation_id = ? AND workspace_id = ?", (conversation_id, ws))
-    execute("DELETE FROM conversations WHERE id = ? AND workspace_id = ?", (conversation_id, ws))
+    execute(
+        "UPDATE conversations SET is_deleted = 1, updated_at = ? WHERE id = ? AND workspace_id = ?",
+        (_now_iso(), conversation_id, ws),
+    )
     return {"deleted": True, "id": conversation_id}
 
 

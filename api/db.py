@@ -53,7 +53,8 @@ def _init_schema_statements() -> list[str]:
             message_count INTEGER NOT NULL DEFAULT 0,
             total_tokens_in INTEGER NOT NULL DEFAULT 0,
             total_tokens_out INTEGER NOT NULL DEFAULT 0,
-            total_cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0
+            total_cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
+            is_deleted INTEGER NOT NULL DEFAULT 0
         )
         """,
         f"""
@@ -148,6 +149,13 @@ def ensure_schema() -> None:
         cur = conn.cursor()
         for stmt in _init_schema_statements():
             cur.execute(stmt)
+        # Safe additive migration for existing DBs (Neon Postgres & SQLite)
+        try:
+            cur.execute("ALTER TABLE conversations ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0")
+            conn.commit()
+        except Exception:
+            if get_db_engine() == "postgres":
+                conn.rollback()
         conn.commit()
         _SCHEMA_INITIALIZED = True
     finally:

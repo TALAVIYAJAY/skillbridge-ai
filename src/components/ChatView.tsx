@@ -27,7 +27,6 @@ import {
   formatTime,
   getConversation,
   listConversations,
-  resetLocalWorkspaceId,
   sendChatMessage,
   submitFeedback,
   uploadResume,
@@ -51,7 +50,6 @@ const QUICK_PROMPTS = [
 type ConfirmAction =
   | { type: "delete_one"; id: string; title: string }
   | { type: "clear_all" }
-  | { type: "reset_workspace" }
   | null;
 
 export function ChatView() {
@@ -138,11 +136,6 @@ export function ChatView() {
         await refreshConversations();
       } else if (confirmAction.type === "clear_all") {
         await clearAllConversations();
-        startNewChat();
-        setConversations([]);
-      } else if (confirmAction.type === "reset_workspace") {
-        await clearAllConversations();
-        resetLocalWorkspaceId();
         startNewChat();
         setConversations([]);
       }
@@ -269,17 +262,6 @@ export function ChatView() {
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                     Clear all chats
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSidebarMenuOpen(false);
-                      setConfirmAction({ type: "reset_workspace" });
-                    }}
-                    className="flex w-full items-center gap-2.5 border-t border-[#f0f2f5] px-3.5 py-2 text-left text-xs text-amber-700 hover:bg-amber-50"
-                  >
-                    <RotateCcw className="h-3.5 w-3.5" />
-                    Reset my workspace
                   </button>
                 </div>
               )}
@@ -740,16 +722,12 @@ export function ChatView() {
                 <h3 className="text-sm font-semibold text-[#111b21]">
                   {confirmAction.type === "delete_one"
                     ? "Delete this chat?"
-                    : confirmAction.type === "clear_all"
-                    ? "Clear all chats?"
-                    : "Reset my workspace?"}
+                    : "Clear all chats?"}
                 </h3>
                 <p className="mt-1 text-xs leading-relaxed text-[#54656f]">
                   {confirmAction.type === "delete_one"
-                    ? `"${confirmAction.title}" and its messages will be permanently removed from your workspace.`
-                    : confirmAction.type === "clear_all"
-                    ? "All conversations, resume summaries, and feedback in your private workspace will be deleted. Other users are not affected."
-                    : "This deletes all your chats and generates a brand-new anonymous workspace ID for this browser."}
+                    ? `"${confirmAction.title}" will be removed from your chat list. Anonymized token/cost analytics remain preserved for reporting.`
+                    : "All chats will be removed from your private chat list. Other users are unaffected, and anonymized token/cost analytics remain preserved."}
                 </p>
               </div>
             </div>
@@ -769,11 +747,7 @@ export function ChatView() {
                 className="inline-flex items-center gap-1.5 rounded-full bg-red-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-60"
               >
                 {busyConfirm && <Loader2 className="h-3 w-3 animate-spin" />}
-                {confirmAction.type === "delete_one"
-                  ? "Delete"
-                  : confirmAction.type === "clear_all"
-                  ? "Clear all"
-                  : "Reset"}
+                {confirmAction.type === "delete_one" ? "Delete" : "Clear all"}
               </button>
             </div>
           </div>

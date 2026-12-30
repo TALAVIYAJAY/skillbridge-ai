@@ -61,13 +61,6 @@ export async function clearAllConversations(): Promise<{ deleted_conversations: 
   return res.json();
 }
 
-export function resetLocalWorkspaceId(): string {
-  if (typeof window === "undefined") return "ssr-workspace";
-  const nextId = "ws-" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
-  window.localStorage.setItem(WS_KEY, nextId);
-  return nextId;
-}
-
 export async function sendChatMessage(
   message: string,
   conversationId?: string | null
