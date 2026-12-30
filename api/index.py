@@ -38,7 +38,13 @@ from api.resume_service import (
 
 load_dotenv()
 
-app = FastAPI(title="SkillBridge AI API", version="1.1.0")
+app = FastAPI(
+    title="SkillBridge AI API",
+    version="1.1.0",
+    docs_url="/api/py/docs",
+    openapi_url="/api/py/openapi.json",
+    redoc_url="/api/py/redoc",
+)
 
 app.add_middleware(
     CORSMiddleware,

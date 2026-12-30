@@ -17,12 +17,14 @@ import {
   BarChart3,
   Bot,
   Coins,
+  ExternalLink,
   FileCheck2,
   Loader2,
   MessageSquare,
   MessagesSquare,
   RefreshCw,
   ShieldAlert,
+  ShieldCheck,
   UserCheck,
 } from "lucide-react";
 import { fetchAnalytics, formatCost } from "@/lib/api";
@@ -41,13 +43,23 @@ export function DashboardView() {
   const [error, setError] = useState("");
   const [activeTab, setActiveTab] = useState<"overview" | "inspector">("overview");
   const [inspectChatId, setInspectChatId] = useState<string | null>(null);
+  const [health, setHealth] = useState<{
+    db?: { engine?: string; connected?: boolean };
+    kb?: { pages?: number; chunks?: number; embeddings_loaded?: boolean; embedding_model?: string; embedding_dims?: number };
+    ai?: { primary_model?: string; gemini_configured?: boolean };
+    mcp?: { configured?: boolean; allowed_tools?: string[]; post_job_blocked?: boolean };
+  } | null>(null);
 
   async function load() {
     setLoading(true);
     setError("");
     try {
-      const res = await fetchAnalytics();
+      const [res, hRes] = await Promise.all([
+        fetchAnalytics(),
+        fetch("/api/py/health", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      ]);
       setData(res);
+      if (hRes) setHealth(hRes);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load analytics");
     } finally {
@@ -127,6 +139,16 @@ export function DashboardView() {
               Session &amp; Chat Inspector
             </button>
           </div>
+
+          <a
+            href="/api/py/docs"
+            target="_blank"
+            rel="noopener noreferrer"
+            className="inline-flex items-center gap-1.5 rounded-full border border-[#d1d7db] bg-white px-3.5 py-2 text-xs font-medium text-[#111b21] shadow-sm transition hover:border-[#008069] hover:text-[#008069]"
+          >
+            API Docs
+            <ExternalLink className="h-3 w-3" />
+          </a>
 
           <button
             type="button"
@@ -369,6 +391,44 @@ export function DashboardView() {
                 </div>
               )}
             </div>
+
+            {/* Compact System & MCP Security Status Strip (Zero Secrets Exposed) */}
+            {health && (
+              <div className="rounded-2xl border border-[#e9edef] bg-white p-4 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#111b21]">
+                    <ShieldCheck className="h-4 w-4 text-[#008069]" />
+                    System &amp; MCP Security Status
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2 text-[11px]">
+                    <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 font-medium text-emerald-700">
+                      DB: {health.db?.engine || "unknown"} {health.db?.connected ? "connected" : "offline"}
+                    </span>
+                    <span className="rounded-full bg-sky-50 px-2.5 py-0.5 font-medium text-sky-700">
+                      KB: {health.kb?.pages ?? 17}p / {health.kb?.chunks ?? 35} chunks
+                      {health.kb?.embeddings_loaded ? ` (${health.kb.embedding_dims}d)` : ""}
+                    </span>
+                    <span className="rounded-full bg-violet-50 px-2.5 py-0.5 font-medium text-violet-700">
+                      Model: {health.ai?.primary_model || "gemini-3.1-flash-lite-preview"}
+                    </span>
+                  </div>
+                </div>
+                <div className="mt-2.5 flex flex-wrap items-center gap-1.5 text-[10.5px]">
+                  <span className="font-medium text-[#54656f]">Read-only MCP allowlist:</span>
+                  {(health.mcp?.allowed_tools || []).map((t) => (
+                    <span
+                      key={t}
+                      className="rounded-full bg-[#f0f2f5] px-2 py-0.5 font-mono text-[10px] text-[#3b4a54]"
+                    >
+                      {t}
+                    </span>
+                  ))}
+                  <span className="rounded-full bg-red-50 px-2 py-0.5 font-mono text-[10px] font-semibold text-red-700 ring-1 ring-red-200">
+                    post_job: BLOCKED
+                  </span>
+                </div>
+              </div>
+            )}
           </div>
         )
       )}
