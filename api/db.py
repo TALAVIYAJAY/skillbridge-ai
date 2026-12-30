@@ -1,7 +1,7 @@
 import os
 import sqlite3
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable, Optional
 
 from dotenv import load_dotenv
 
@@ -10,9 +10,18 @@ load_dotenv()
 DATABASE_URL = os.getenv("DATABASE_URL", "").strip()
 SQLITE_PATH = Path(__file__).resolve().parent.parent / "skillbridge.db"
 
+_SCHEMA_INITIALIZED = False
+
 
 def get_db_engine() -> str:
     return "postgres" if DATABASE_URL else "sqlite"
+
+
+def _ph(sql: str) -> str:
+    """Convert '?' placeholders to '%s' when running on PostgreSQL."""
+    if get_db_engine() == "postgres":
+        return sql.replace("?", "%s")
+    return sql
 
 
 def get_connection() -> Any:
@@ -27,16 +36,168 @@ def get_connection() -> Any:
     return conn
 
 
+def _init_schema_statements() -> list[str]:
+    if get_db_engine() == "postgres":
+        pk_auto = "SERIAL PRIMARY KEY"
+    else:
+        pk_auto = "INTEGER PRIMARY KEY AUTOINCREMENT"
+
+    return [
+        """
+        CREATE TABLE IF NOT EXISTS conversations (
+            id TEXT PRIMARY KEY,
+            workspace_id TEXT NOT NULL,
+            title TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            message_count INTEGER NOT NULL DEFAULT 0,
+            total_tokens_in INTEGER NOT NULL DEFAULT 0,
+            total_tokens_out INTEGER NOT NULL DEFAULT 0,
+            total_cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0
+        )
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS messages (
+            id TEXT PRIMARY KEY,
+            conversation_id TEXT NOT NULL,
+            workspace_id TEXT NOT NULL,
+            role TEXT NOT NULL,
+            content TEXT NOT NULL,
+            category TEXT DEFAULT '',
+            sources_json TEXT DEFAULT '[]',
+            jobs_json TEXT DEFAULT '[]',
+            resume_summary_json TEXT DEFAULT '{{}}',
+            grounded INTEGER NOT NULL DEFAULT 1,
+            refused INTEGER NOT NULL DEFAULT 0,
+            tokens_in INTEGER NOT NULL DEFAULT 0,
+            tokens_out INTEGER NOT NULL DEFAULT 0,
+            cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
+            latency_ms INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        )
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS usage_logs (
+            id {pk_auto},
+            conversation_id TEXT NOT NULL,
+            message_id TEXT NOT NULL,
+            workspace_id TEXT NOT NULL,
+            stage TEXT NOT NULL,
+            model TEXT NOT NULL,
+            tokens_in INTEGER NOT NULL DEFAULT 0,
+            tokens_out INTEGER NOT NULL DEFAULT 0,
+            cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
+            latency_ms INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        )
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS feedback_events (
+            id {pk_auto},
+            conversation_id TEXT NOT NULL,
+            message_id TEXT NOT NULL,
+            workspace_id TEXT NOT NULL,
+            rating TEXT NOT NULL,
+            comment TEXT DEFAULT '',
+            source TEXT NOT NULL DEFAULT 'human_provided',
+            created_at TEXT NOT NULL
+        )
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS sentiment_logs (
+            id {pk_auto},
+            conversation_id TEXT NOT NULL,
+            message_id TEXT NOT NULL,
+            workspace_id TEXT NOT NULL,
+            sentiment TEXT NOT NULL,
+            confidence DOUBLE PRECISION NOT NULL DEFAULT 0.75,
+            reason TEXT DEFAULT '',
+            source TEXT NOT NULL DEFAULT 'ai_evaluated',
+            created_at TEXT NOT NULL
+        )
+        """,
+        f"""
+        CREATE TABLE IF NOT EXISTS resume_analyses (
+            id {pk_auto},
+            conversation_id TEXT NOT NULL,
+            message_id TEXT NOT NULL,
+            workspace_id TEXT NOT NULL,
+            file_type TEXT NOT NULL,
+            experience_years DOUBLE PRECISION DEFAULT 0,
+            skills_count INTEGER NOT NULL DEFAULT 0,
+            matched_jobs_count INTEGER NOT NULL DEFAULT 0,
+            skills_json TEXT DEFAULT '[]',
+            target_roles_json TEXT DEFAULT '[]',
+            created_at TEXT NOT NULL
+        )
+        """,
+        "CREATE INDEX IF NOT EXISTS idx_conv_ws ON conversations(workspace_id)",
+        "CREATE INDEX IF NOT EXISTS idx_msg_conv ON messages(conversation_id)",
+        "CREATE INDEX IF NOT EXISTS idx_usage_conv ON usage_logs(conversation_id)",
+        "CREATE INDEX IF NOT EXISTS idx_fb_msg ON feedback_events(message_id)",
+        "CREATE INDEX IF NOT EXISTS idx_sent_msg ON sentiment_logs(message_id)",
+    ]
+
+
+def ensure_schema() -> None:
+    global _SCHEMA_INITIALIZED
+    if _SCHEMA_INITIALIZED:
+        return
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        for stmt in _init_schema_statements():
+            cur.execute(stmt)
+        conn.commit()
+        _SCHEMA_INITIALIZED = True
+    finally:
+        conn.close()
+
+
+def execute(sql: str, params: Iterable[Any] = ()) -> None:
+    ensure_schema()
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute(_ph(sql), tuple(params))
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def fetch_one(sql: str, params: Iterable[Any] = ()) -> Optional[dict[str, Any]]:
+    ensure_schema()
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute(_ph(sql), tuple(params))
+        row = cur.fetchone()
+        return dict(row) if row is not None else None
+    finally:
+        conn.close()
+
+
+def fetch_all(sql: str, params: Iterable[Any] = ()) -> list[dict[str, Any]]:
+    ensure_schema()
+    conn = get_connection()
+    try:
+        cur = conn.cursor()
+        cur.execute(_ph(sql), tuple(params))
+        rows = cur.fetchall()
+        return [dict(r) for r in rows]
+    finally:
+        conn.close()
+
+
 def check_db_connection() -> dict[str, Any]:
     engine = get_db_engine()
     try:
-        conn = get_connection()
-        try:
-            cur = conn.cursor()
-            cur.execute("SELECT 1")
-            cur.fetchone()
-        finally:
-            conn.close()
-        return {"engine": engine, "connected": True}
+        ensure_schema()
+        row = fetch_one("SELECT COUNT(*) AS cnt FROM conversations")
+        return {
+            "engine": engine,
+            "connected": True,
+            "conversations": int(row["cnt"]) if row else 0,
+        }
     except Exception as exc:
         return {"engine": engine, "connected": False, "error": str(exc)}

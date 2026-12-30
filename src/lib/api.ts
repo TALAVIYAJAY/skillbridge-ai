@@ -1,0 +1,130 @@
+import type {
+  AnalyticsData,
+  ChatMessage,
+  ConversationSummary,
+  FeedbackRating,
+  UsageStage,
+} from "@/types/app";
+
+const WS_KEY = "skillbridge_workspace_id";
+
+export function getWorkspaceId(): string {
+  if (typeof window === "undefined") return "ssr-workspace";
+  let id = window.localStorage.getItem(WS_KEY);
+  if (!id) {
+    id = "ws-" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+    window.localStorage.setItem(WS_KEY, id);
+  }
+  return id;
+}
+
+function headers(extra: Record<string, string> = {}): Record<string, string> {
+  return {
+    "X-Workspace-Id": getWorkspaceId(),
+    ...extra,
+  };
+}
+
+export async function listConversations(): Promise<ConversationSummary[]> {
+  const res = await fetch("/api/py/conversations", { headers: headers() });
+  if (!res.ok) throw new Error("Failed to load conversations");
+  const data = await res.json();
+  return data.conversations || [];
+}
+
+export async function getConversation(conversationId: string): Promise<{
+  conversation: ConversationSummary;
+  messages: ChatMessage[];
+  usage_by_stage: UsageStage[];
+}> {
+  const res = await fetch(`/api/py/conversations/${conversationId}`, {
+    headers: headers(),
+  });
+  if (!res.ok) throw new Error("Failed to load conversation");
+  return res.json();
+}
+
+export async function deleteConversation(conversationId: string): Promise<void> {
+  const res = await fetch(`/api/py/conversations/${conversationId}`, {
+    method: "DELETE",
+    headers: headers(),
+  });
+  if (!res.ok) throw new Error("Failed to delete conversation");
+}
+
+export async function sendChatMessage(
+  message: string,
+  conversationId?: string | null
+): Promise<{
+  conversation_id: string;
+  user_message: ChatMessage;
+  assistant_message: ChatMessage;
+}> {
+  const res = await fetch("/api/py/chat", {
+    method: "POST",
+    headers: headers({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ message, conversation_id: conversationId || null }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "Request failed" }));
+    throw new Error(err.detail || "Chat request failed");
+  }
+  return res.json();
+}
+
+export async function uploadResume(
+  file: File,
+  conversationId?: string | null
+): Promise<{
+  conversation_id: string;
+  user_message: ChatMessage;
+  assistant_message: ChatMessage;
+}> {
+  const fd = new FormData();
+  fd.append("file", file);
+  if (conversationId) fd.append("conversation_id", conversationId);
+
+  const res = await fetch("/api/py/resume", {
+    method: "POST",
+    headers: headers(),
+    body: fd,
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "Upload failed" }));
+    throw new Error(err.detail || "Resume upload failed");
+  }
+  return res.json();
+}
+
+export async function submitFeedback(
+  messageId: string,
+  rating: FeedbackRating
+): Promise<void> {
+  const res = await fetch("/api/py/feedback", {
+    method: "POST",
+    headers: headers({ "Content-Type": "application/json" }),
+    body: JSON.stringify({ message_id: messageId, rating }),
+  });
+  if (!res.ok) throw new Error("Failed to save feedback");
+}
+
+export async function fetchAnalytics(): Promise<AnalyticsData> {
+  const res = await fetch("/api/py/analytics", { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to load analytics");
+  return res.json();
+}
+
+export function formatCost(usd: number): string {
+  if (!usd || usd <= 0) return "$0.0000";
+  if (usd < 0.01) return `$${usd.toFixed(5)}`;
+  return `$${usd.toFixed(4)}`;
+}
+
+export function formatTime(iso: string): string {
+  try {
+    const d = new Date(iso);
+    return d.toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+  } catch {
+    return "";
+  }
+}

@@ -2,9 +2,9 @@ import type { Metadata } from "next";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: "SkillBridge AI",
+  title: "SkillBridge AI — Alumnx Assistant & Jobs Matcher",
   description:
-    "Conversational AI assistant with grounded knowledge-base RAG, resume-to-job matching, token/cost tracking, and sentiment analytics.",
+    "WhatsApp-style conversational AI assistant with grounded knowledge-base RAG, resume-to-job matching, token/cost tracking, and sentiment analytics.",
 };
 
 export default function RootLayout({
