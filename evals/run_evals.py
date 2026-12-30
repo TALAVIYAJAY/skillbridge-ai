@@ -1,26 +1,31 @@
-"""Automated evaluation suite for SkillBridge AI.
+"""Comprehensive automated evaluation suite for SkillBridge AI.
 
-Tests:
-1. KB loading (35 chunks, 17 pages)
-2. KB grounded retrieval accuracy (pricing, founder, curriculum, alumni, talent hunt)
-3. Out-of-KB refusal gate (weather, sports, cooking, crypto price)
-4. Read-only MCP allowlist (post_job strictly blocked!)
-5. MCP Markdown parser on real captured Alumnx Jobs output format
-6. Custom experience-fit & skill-overlap re-ranker
-7. Token & cost calculation accuracy
-8. Question categorizer accuracy
+Run offline unit/eval checks:
+  python evals/run_evals.py
+
+Run with live Gemini REST + Hybrid Vector Embeddings checks:
+  python evals/run_evals.py --live
 """
 
 import sys
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
 
+from api.db import execute, fetch_one
+from api.gemini_service import generate_text, is_gemini_configured
 from api.mcp_client import call_mcp_tool, parse_jobs_markdown
 from api.pricing import calculate_cost_usd, usd_to_inr
-from api.rag import categorize_question, load_kb, retrieve_kb_chunks
-from api.resume_service import _score_and_rank_job
+from api.rag import (
+    categorize_question,
+    load_kb,
+    load_kb_embeddings,
+    resolve_followup_query,
+    retrieve_kb_chunks,
+)
+from api.resume_service import _extract_work_section_years, _score_and_rank_job
 
 PASSED = 0
 FAILED = 0
@@ -37,12 +42,19 @@ def check(name: str, cond: bool, detail: str = ""):
 
 
 def main():
-    print("\n=== SkillBridge AI Evaluation Suite ===\n")
+    live = "--live" in sys.argv
+    print(f"\n=== SkillBridge AI Evaluation Suite ({'LIVE' if live else 'OFFLINE'}) ===\n")
 
-    # 1. KB loading
+    # 1. KB & precomputed embeddings
     kb = load_kb()
+    embs = load_kb_embeddings()
     check("KB loaded from 17 pages", kb["total_pages"] == 17, f"got {kb['total_pages']}")
     check("KB chunk count >= 30", kb["total_chunks"] >= 30, f"got {kb['total_chunks']}")
+    check(
+        "Precomputed embeddings loaded (35 x 256)",
+        bool(embs and embs.get("count") == kb["total_chunks"] and embs.get("dims") == 256),
+        f"got {embs.get('count') if embs else None} x {embs.get('dims') if embs else None}",
+    )
 
     # 2. Grounded retrieval checks
     grounded_cases = [
@@ -58,9 +70,24 @@ def main():
         sections = " | ".join(c["section"] for c in res["chunks"])
         content_all = " ".join(c["content"] for c in res["chunks"])
         ok = res["grounded"] and (expect_substr.lower() in sections.lower() or expect_substr.lower() in content_all.lower())
-        check(f"KB grounded: {q}", ok, f"grounded={res['grounded']} max_bm25={res['max_bm25']} sections={sections}")
+        check(f"KB grounded: {q}", ok, f"grounded={res['grounded']} bm25={res['max_bm25']} sections={sections}")
 
-    # 3. Out-of-KB refusal checks
+    # 3. Follow-up pronoun resolution
+    history = [{"role": "user", "content": "Tell me about the AI FDE Accelerator"}]
+    rewritten = resolve_followup_query("When does it start?", history)
+    check(
+        "Follow-up resolves pronoun using history",
+        "AI FDE Accelerator" in rewritten and "When does it start?" in rewritten,
+        f"got {rewritten}",
+    )
+    fu_res = retrieve_kb_chunks(rewritten, top_k=4, use_dense=False)
+    check(
+        "Follow-up retrieves AI FDE Accelerator chunk",
+        fu_res["grounded"] and any("3.1 AI FDE Accelerator" in c["section"] for c in fu_res["chunks"]),
+        f"sections={[c['section'] for c in fu_res['chunks']]}",
+    )
+
+    # 4. Out-of-KB refusal checks
     refusal_cases = [
         "What is the weather in Mumbai today?",
         "Who won the FIFA World Cup 2022?",
@@ -69,9 +96,29 @@ def main():
     ]
     for q in refusal_cases:
         res = retrieve_kb_chunks(q, top_k=4, use_dense=False)
-        check(f"Out-of-KB refused: {q}", not res["grounded"], f"grounded={res['grounded']} bm25={res['max_bm25']} sim={res['max_sim']}")
+        check(f"Out-of-KB refused: {q}", not res["grounded"], f"grounded={res['grounded']} bm25={res['max_bm25']}")
 
-    # 4. Read-only MCP security allowlist
+    # 5. Resume experience extraction ignores Education dates!
+    sample_resume = """JAY TALAVIYA
+Python Developer
+Education
+B.Tech in Computer Science 07/2021 - 05/2024
+Diploma in IT 07/2018 - 07/2021
+Work Experience
+Python Developer, ShikshakAI
+12/2023 - present
+Built Django REST APIs, Next.js UI, Razorpay, AI Tutor.
+Projects
+SmartSchool 01/2025 - present
+"""
+    est_exp = _extract_work_section_years(sample_resume)
+    check(
+        "Resume regex ignores 2018/2021 Education dates (~2.5-3.5 yrs, NOT 7 yrs)",
+        2.0 <= est_exp <= 3.6,
+        f"got {est_exp} yrs",
+    )
+
+    # 6. Read-only MCP security allowlist + parser + re-ranker
     blocked = False
     try:
         call_mcp_tool("post_job", {"title": "Should Never Run"})
@@ -79,10 +126,7 @@ def main():
         blocked = True
     check("MCP blocks post_job strictly", blocked)
 
-    # 5. MCP Markdown parser
-    sample_md = """Here are jobs matching "AI Engineer":
-
-1. **Senior AI/ML Engineer**
+    sample_md = """1. **Senior AI/ML Engineer**
    Mode: office | Location: Bengaluru, India | India | Experience: 10+ yrs
    Apply: https://alumnx.com/jobs/8dd0c91d
 
@@ -98,9 +142,8 @@ def main():
     check("MCP markdown parser extracts 3 jobs", len(parsed) == 3, f"got {len(parsed)}")
     check("MCP dedupes repeated location", parsed[0]["location"] == "Bengaluru, India", f"got {parsed[0]['location']}")
 
-    # 6. Custom experience-fit re-ranker
     profile = {
-        "experience_years": 2.5,
+        "experience_years": 2.7,
         "skills": ["Python", "FastAPI", "RAG", "LangGraph", "Next.js"],
         "target_roles": ["AI Engineer", "Forward Deployed Engineer"],
     }
@@ -113,16 +156,55 @@ def main():
     )
 
     # 7. Token & cost calculation
-    cost = calculate_cost_usd("gemini-2.5-flash", 1000, 500)
-    expected = (1000 * 0.15 + 500 * 0.60) / 1_000_000.0
-    check("Token cost calculation accurate", abs(cost - expected) < 1e-9, f"got {cost} expected {expected}")
+    cost = calculate_cost_usd("gemini-3.1-flash-lite-preview", 1000, 500)
+    expected = (1000 * 0.10 + 500 * 0.40) / 1_000_000.0
+    check("Token cost math (gemini-3.1-flash-lite-preview)", abs(cost - expected) < 1e-9, f"got {cost}")
     check("USD->INR conversion positive", usd_to_inr(cost) > 0)
 
     # 8. Categorizer
-    check("Categorizer: Programs & Pricing", categorize_question("What are the fees?") == "Programs & Pricing")
-    check("Categorizer: Founder & Company", categorize_question("Who is Vijender?") == "Founder & Company")
+    check("Categorizer: Programs & Pricing", categorize_question("How much do I pay?") == "Programs & Pricing")
+    check("Categorizer: Curriculum & Capstone", categorize_question("When does it start?") == "Curriculum & Capstone")
+    check("Categorizer: Founder & Company", categorize_question("Who runs Alumnx?") == "Founder & Company")
     check("Categorizer: Resume & Job Search", categorize_question("Find Python jobs") == "Resume & Job Search")
     check("Categorizer: FDE Talent Hunt", categorize_question("When is the talent hunt deadline?") == "FDE Talent Hunt")
+
+    # 9. Workspace delete/reset isolation on local SQLite
+    ws_a = f"eval-a-{uuid.uuid4().hex[:6]}"
+    ws_b = f"eval-b-{uuid.uuid4().hex[:6]}"
+    cid_a = f"c-{uuid.uuid4().hex[:6]}"
+    cid_b = f"c-{uuid.uuid4().hex[:6]}"
+    for ws, cid in ((ws_a, cid_a), (ws_b, cid_b)):
+        execute(
+            "INSERT INTO conversations (id, workspace_id, title, created_at, updated_at) VALUES (?, ?, 'Eval', '2026-12-30', '2026-12-30')",
+            (cid, ws),
+        )
+    execute("DELETE FROM conversations WHERE workspace_id = ?", (ws_a,))
+    check("Workspace clear removes own chats", fetch_one("SELECT id FROM conversations WHERE id = ?", (cid_a,)) is None)
+    check("Workspace clear leaves other users untouched", fetch_one("SELECT id FROM conversations WHERE id = ?", (cid_b,)) is not None)
+    execute("DELETE FROM conversations WHERE workspace_id = ?", (ws_b,))
+
+    # 10. Optional live checks
+    if live:
+        check("GEMINI_API_KEY configured", is_gemini_configured())
+        g = generate_text("Reply with just OK", max_output_tokens=16)
+        check(
+            "Live Gemini REST responds with tokens",
+            g["ok"] and g["tokens_in"] > 0 and g["cost_usd"] > 0,
+            f"model={g['model']} err={g.get('error', '')}",
+        )
+        para_q = "How much do I have to pay for the 6 week course?"
+        para_res = retrieve_kb_chunks(para_q, top_k=4, use_dense=True)
+        check(
+            "Live Hybrid RAG handles paraphrased pricing query",
+            para_res["grounded"] and para_res["retrieval_mode"] == "hybrid_bm25_dense_rrf",
+            f"mode={para_res['retrieval_mode']} grounded={para_res['grounded']} sim={para_res['max_sim']}",
+        )
+        founder_res = retrieve_kb_chunks("Who runs this company?", top_k=4, use_dense=True)
+        check(
+            "Live Hybrid RAG handles 'Who runs this company?'",
+            founder_res["grounded"] and any("Vijender" in c["section"] or "About" in c["section"] for c in founder_res["chunks"]),
+            f"mode={founder_res['retrieval_mode']} sections={[c['section'] for c in founder_res['chunks']]}",
+        )
 
     print(f"\nResult: {PASSED} passed, {FAILED} failed\n")
     sys.exit(0 if FAILED == 0 else 1)

@@ -52,6 +52,22 @@ export async function deleteConversation(conversationId: string): Promise<void> 
   if (!res.ok) throw new Error("Failed to delete conversation");
 }
 
+export async function clearAllConversations(): Promise<{ deleted_conversations: number }> {
+  const res = await fetch("/api/py/conversations", {
+    method: "DELETE",
+    headers: headers(),
+  });
+  if (!res.ok) throw new Error("Failed to clear all chats");
+  return res.json();
+}
+
+export function resetLocalWorkspaceId(): string {
+  if (typeof window === "undefined") return "ssr-workspace";
+  const nextId = "ws-" + Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+  window.localStorage.setItem(WS_KEY, nextId);
+  return nextId;
+}
+
 export async function sendChatMessage(
   message: string,
   conversationId?: string | null

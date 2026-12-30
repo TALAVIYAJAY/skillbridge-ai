@@ -5,9 +5,11 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Optional
 
-from api.gemini_service import embed_texts, generate_json, generate_text
+from api.gemini_service import embed_query, generate_json, generate_text
+from api.pricing import DEFAULT_EMBED_MODEL
 
 KB_PATH = Path(__file__).resolve().parent / "kb_data.json"
+KB_EMB_PATH = Path(__file__).resolve().parent / "kb_embeddings.json"
 
 STOPWORDS = {
     "a", "an", "the", "is", "are", "was", "were", "be", "been", "being",
@@ -19,18 +21,17 @@ STOPWORDS = {
     "know", "have", "has", "had", "will", "just", "any", "all", "some", "much",
     "many", "more", "most", "there", "here", "hi", "hello", "hey",
     "today", "tomorrow", "yesterday", "now", "right", "currently", "latest",
-    "won", "win", "winner", "get", "got", "make", "made", "does", "much",
-    "also", "very", "really", "actually", "still", "thing", "things",
+    "won", "win", "winner", "get", "got", "make", "made", "also", "very",
+    "really", "actually", "still", "thing", "things",
 }
 
 _KB_CACHE: Optional[dict[str, Any]] = None
-_CHUNK_EMBEDDINGS: Optional[list[list[float]]] = None
+_EMB_CACHE: Optional[dict[str, Any]] = None
 
 REFUSAL_MESSAGE = (
     "I don't have that information in the Alumnx AI Labs knowledge base. "
-    "I can answer questions about Alumnx AI Labs, Vijender Pochampally, "
-    "programs & pricing, curriculum, FDE career advice, projects, alumni stories, "
-    "and the FDE Talent Hunt — or you can upload your resume to find matching jobs."
+    "I can help with Alumnx programs, fees, curriculum, Vijender Pochampally, "
+    "projects, alumni stories, and the FDE Talent Hunt — or upload your resume to find matching jobs."
 )
 
 
@@ -44,7 +45,6 @@ def load_kb() -> dict[str, Any]:
     if _KB_CACHE is None:
         raw = json.loads(KB_PATH.read_text(encoding="utf-8"))
         chunks = raw.get("chunks", [])
-        # Precompute tokenized chunks and IDF for BM25
         docs_tokens = []
         df: Counter[str] = Counter()
         for c in chunks:
@@ -63,6 +63,16 @@ def load_kb() -> dict[str, Any]:
         raw["_avg_dl"] = avg_dl
         _KB_CACHE = raw
     return _KB_CACHE
+
+
+def load_kb_embeddings() -> Optional[dict[str, Any]]:
+    global _EMB_CACHE
+    if _EMB_CACHE is None and KB_EMB_PATH.exists():
+        try:
+            _EMB_CACHE = json.loads(KB_EMB_PATH.read_text(encoding="utf-8"))
+        except Exception:
+            _EMB_CACHE = None
+    return _EMB_CACHE
 
 
 def _bm25_scores(query_tokens: list[str], kb: dict[str, Any]) -> list[float]:
@@ -114,23 +124,32 @@ def _cosine_vec(a: list[float], b: list[float]) -> float:
     return dot / max(na * nb, 1e-9)
 
 
-def _ensure_dense_embeddings(chunks: list[dict[str, Any]]) -> Optional[list[list[float]]]:
-    global _CHUNK_EMBEDDINGS
-    if _CHUNK_EMBEDDINGS is not None:
-        return _CHUNK_EMBEDDINGS
-    texts = [f"{c['section']}\n{c['content']}" for c in chunks]
-    embs, _, _ = embed_texts(texts)
-    if embs:
-        _CHUNK_EMBEDDINGS = embs
-    return _CHUNK_EMBEDDINGS
+def resolve_followup_query(query: str, history: list[dict[str, str]]) -> str:
+    """Resolve short pronoun follow-ups like 'When does it start?' using recent history.
+
+    Deterministic (0 extra LLM tokens, 0ms latency).
+    """
+    if not history:
+        return query
+    q_l = (query or "").lower().strip()
+    words = q_l.split()
+    has_pronoun = bool(re.search(r"\b(it|its|this|that|they|them|their|he|his|she|her|there|same)\b", q_l))
+    if len(words) <= 8 and has_pronoun:
+        # Grab the most recent substantive user question
+        for h in reversed(history):
+            if h.get("role") == "user":
+                prev = (h.get("content") or "").strip()
+                if prev and prev.lower() != q_l and len(prev.split()) >= 3:
+                    return f"{prev} — {query}"
+    return query
 
 
 def retrieve_kb_chunks(
     query: str,
     top_k: int = 4,
-    use_dense: bool = False,
+    use_dense: bool = True,
 ) -> dict[str, Any]:
-    """Hybrid retrieval: BM25 + lexical char-ngram cosine (or Gemini dense) fused via RRF."""
+    """Hybrid RAG: BM25 + precomputed Gemini vector embeddings (fallback: char 3-gram) fused via RRF."""
     kb = load_kb()
     chunks = kb["chunks"]
     q_tokens = _tokenize(query)
@@ -138,30 +157,35 @@ def retrieve_kb_chunks(
     bm25 = _bm25_scores(q_tokens, kb)
     max_bm25 = max(bm25) if bm25 else 0.0
 
-    # Secondary semantic signal: Gemini dense embeddings when enabled, else char 3-gram cosine
     dense_scores: list[float] = []
     embed_tokens = 0
     embed_cost = 0.0
+    embed_latency_ms = 0
     retrieval_mode = "hybrid_bm25_ngram_rrf"
 
     if use_dense:
-        c_embs = _ensure_dense_embeddings(chunks)
-        q_emb_res, e_tok, e_cost = embed_texts([query])
-        if c_embs and q_emb_res:
-            q_vec = q_emb_res[0]
-            dense_scores = [_cosine_vec(q_vec, ce) for ce in c_embs]
-            embed_tokens = e_tok
-            embed_cost = e_cost
-            retrieval_mode = "hybrid_bm25_dense_rrf"
+        emb_store = load_kb_embeddings()
+        if emb_store and emb_store.get("embeddings"):
+            dims = int(emb_store.get("dims", 256))
+            q_vec, e_tok, e_cost, e_lat = embed_query(query, dims=dims)
+            if q_vec:
+                emb_map = emb_store["embeddings"]
+                dense_scores = [
+                    _cosine_vec(q_vec, emb_map.get(c["id"], []))
+                    for c in chunks
+                ]
+                embed_tokens = e_tok
+                embed_cost = e_cost
+                embed_latency_ms = e_lat
+                retrieval_mode = "hybrid_bm25_dense_rrf"
 
     if not dense_scores:
-        q_vec = _char_ngram_vec(query)
+        q_ng = _char_ngram_vec(query)
         dense_scores = [
-            _cosine_counter(q_vec, _char_ngram_vec(c["section"] + " " + c["content"]))
+            _cosine_counter(q_ng, _char_ngram_vec(c["section"] + " " + c["content"]))
             for c in chunks
         ]
 
-    # Exact domain-term coverage check to avoid false positives on out-of-KB queries
     bm25_order = sorted(range(len(chunks)), key=lambda i: bm25[i], reverse=True)
     dense_order = sorted(range(len(chunks)), key=lambda i: dense_scores[i], reverse=True)
 
@@ -170,11 +194,12 @@ def retrieve_kb_chunks(
     for rank, idx in enumerate(bm25_order[:12]):
         if bm25[idx] > 0:
             rrf[idx] += 1.0 / (rrf_k + rank + 1)
+    dense_min = 0.48 if retrieval_mode == "hybrid_bm25_dense_rrf" else 0.14
     for rank, idx in enumerate(dense_order[:12]):
-        if dense_scores[idx] > 0.14:
+        if dense_scores[idx] > dense_min:
             rrf[idx] += 1.0 / (rrf_k + rank + 1)
 
-    ranked_indices = sorted(rrf.keys(), key=lambda i: (rrf[i], bm25[i]), reverse=True)
+    ranked_indices = sorted(rrf.keys(), key=lambda i: (rrf[i], bm25[i], dense_scores[i]), reverse=True)
     top_indices = ranked_indices[:top_k]
 
     top_results = []
@@ -191,19 +216,17 @@ def retrieve_kb_chunks(
             "rrf": round(rrf[idx], 5),
         })
 
-    # Compute token coverage on the best BM25 chunk so single-word coincidence
-    # (e.g. "weather in Mumbai today" matching "today") never triggers grounding.
+    # Coverage check to avoid false positives from single coincidental words
     best_bm25_idx = bm25_order[0] if bm25_order else 0
     best_tok_set = set(kb["_docs_tokens"][best_bm25_idx]) if kb["_docs_tokens"] else set()
     matched_q_terms = [t for t in set(q_tokens) if t in best_tok_set]
     coverage = len(matched_q_terms) / max(1, len(set(q_tokens)))
-
-    # Strong grounding threshold: require real lexical overlap or strong dense match
     top_dense = max(dense_scores) if dense_scores else 0.0
+
     is_grounded = bool(
         (max_bm25 >= 4.2 and len(matched_q_terms) >= 1)
         or (len(matched_q_terms) >= 2 and coverage >= 0.45 and max_bm25 >= 2.6)
-        or (retrieval_mode == "hybrid_bm25_dense_rrf" and top_dense >= 0.60)
+        or (retrieval_mode == "hybrid_bm25_dense_rrf" and top_dense >= 0.62)
     )
 
     return {
@@ -211,8 +234,10 @@ def retrieve_kb_chunks(
         "retrieval_mode": retrieval_mode,
         "max_bm25": round(max_bm25, 3),
         "max_sim": round(top_dense, 3),
+        "embed_model": DEFAULT_EMBED_MODEL if retrieval_mode == "hybrid_bm25_dense_rrf" else "",
         "embed_tokens": embed_tokens,
         "embed_cost_usd": embed_cost,
+        "embed_latency_ms": embed_latency_ms,
         "chunks": top_results if is_grounded else [],
     }
 
@@ -226,11 +251,11 @@ def categorize_question(query: str, is_resume: bool = False) -> str:
         return "Resume & Job Search"
     if any(k in q for k in ("talent hunt", "hackathon", "submit", "deadline", "prize", "intern")):
         return "FDE Talent Hunt"
-    if any(k in q for k in ("fee", "price", "cost", "pricing", "plan", "₹", "rs", "gst", "mentorship", "standard", "placement support")):
+    if any(k in q for k in ("fee", "price", "cost", "pricing", "plan", "₹", "rs", "gst", "mentorship", "standard", "placement support", "pay")):
         return "Programs & Pricing"
-    if any(k in q for k in ("week", "curriculum", "syllabus", "orchard", "saturday", "schedule", "timing", "date", "langgraph", "rag", "mcp")):
+    if any(k in q for k in ("week", "curriculum", "syllabus", "orchard", "saturday", "schedule", "timing", "date", "start", "langgraph", "rag")):
         return "Curriculum & Capstone"
-    if any(k in q for k in ("vijender", "founder", "ceo", "iit", "address", "hyderabad", "kondapur", "contact", "email", "phone", "whatsapp", "about alumnx")):
+    if any(k in q for k in ("vijender", "founder", "ceo", "iit", "address", "hyderabad", "kondapur", "contact", "email", "phone", "whatsapp", "about alumnx", "runs")):
         return "Founder & Company"
     if any(k in q for k in ("project", "vet", "trading", "capacitor", "drone", "alumni", "success stor", "epam", "tradl", "databeat", "superpe", "globaldata")):
         return "Projects & Alumni"
@@ -269,7 +294,7 @@ def answer_from_kb(
     history: list[dict[str, str]],
     chunks: list[dict[str, Any]],
 ) -> dict[str, Any]:
-    """Generate a strictly KB-grounded answer using Gemini (or deterministic fallback)."""
+    """Generate a short, natural, strictly KB-grounded WhatsApp answer via Gemini REST."""
     if not chunks:
         return {
             "text": REFUSAL_MESSAGE,
@@ -290,45 +315,41 @@ def answer_from_kb(
     hist_lines = []
     for h in history[-6:]:
         label = "User" if h.get("role") == "user" else "Assistant"
-        hist_lines.append(f"{label}: {h.get('content', '')[:350]}")
+        hist_lines.append(f"{label}: {h.get('content', '')[:300]}")
     history_text = "\n".join(hist_lines) if hist_lines else "(Start of conversation)"
 
     system_instruction = (
-        "You are the official WhatsApp-style AI assistant for Alumnx AI Labs. "
-        "Answer the user's question STRICTLY using ONLY the provided Knowledge Base excerpts. "
-        "Do NOT invent facts, prices, dates, or links that are not in the excerpts. "
-        "If the excerpts do not contain the answer, respond exactly: "
+        "You are a helpful WhatsApp assistant for Alumnx AI Labs. "
+        "Answer STRICTLY using ONLY the provided Knowledge Base excerpts. "
+        "Do NOT invent any facts, prices, dates, or links. "
+        "If the excerpts do not contain the answer, reply ONLY: "
         "'I don't have that information in the Alumnx AI Labs knowledge base.' "
-        "Keep replies concise, friendly, clear, and WhatsApp-readable (short paragraphs or bullet points). "
-        "End with a short 'Sources:' line naming the section(s) used."
+        "Write in clean, short, friendly plain English (2-4 concise sentences or brief bullet points). "
+        "Do NOT dump raw PDF headers or repeat 'Sources:' inside the message body — citations are shown separately in the UI."
     )
     prompt = (
         f"Recent conversation:\n{history_text}\n\n"
         f"Knowledge Base excerpts:\n{context_text}\n\n"
         f"User question: {query}\n\n"
-        "Answer:"
+        "Short, natural reply:"
     )
 
     res = generate_text(
         prompt=prompt,
         system_instruction=system_instruction,
         temperature=0.15,
-        max_output_tokens=600,
+        max_output_tokens=360,
     )
     if res["ok"] and res["text"]:
         refused = "don't have that information in the alumnx ai labs knowledge base" in res["text"].lower()
         return {**res, "refused": refused}
 
-    # Deterministic fallback: stitch top relevant chunk cleanly
+    # Clean deterministic fallback if Gemini is temporarily unreachable
     best = chunks[0]
-    snippet = best["content"][:700].strip()
-    fallback_text = (
-        f"Based on **{best['section']}** (p.{best['page_start']}):\n\n"
-        f"{snippet}\n\n"
-        f"Sources: {best['section']}"
-    )
+    first_paras = [p.strip() for p in best["content"].splitlines() if len(p.strip()) > 25][:3]
+    snippet = " ".join(first_paras)[:420].strip()
     return {
-        "text": fallback_text,
+        "text": snippet or best["content"][:400].strip(),
         "refused": False,
         "model": "deterministic-fallback",
         "tokens_in": 0,
@@ -339,25 +360,24 @@ def answer_from_kb(
 
 
 def evaluate_sentiment_ai(user_message: str, assistant_reply: str) -> dict[str, Any]:
-    """Infer user sentiment when explicit human feedback is not provided.
-
-    Returns sentiment in {'happy', 'neutral', 'not_happy'} + confidence + short reason.
-    """
+    """Infer user sentiment when explicit human feedback is not provided."""
     prompt = (
-        "Classify the user's likely sentiment in this turn into exactly one of: "
-        "happy, neutral, not_happy.\n"
-        f"User message: {user_message[:400]}\n"
-        f"Assistant reply: {assistant_reply[:400]}\n\n"
+        "Classify the user's likely sentiment into exactly one of: happy, neutral, not_happy.\n"
+        f"User message: {user_message[:350]}\n"
+        f"Assistant reply: {assistant_reply[:350]}\n\n"
         'Return JSON: {"sentiment": "happy|neutral|not_happy", "confidence": 0.0-1.0, "reason": "short reason"}'
     )
-    res = generate_json(prompt=prompt, temperature=0.0, max_output_tokens=120)
+    res = generate_json(prompt=prompt, temperature=0.0, max_output_tokens=100)
     if res["ok"] and isinstance(res.get("data"), dict):
         s = str(res["data"].get("sentiment", "neutral")).strip().lower()
         if s not in {"happy", "neutral", "not_happy"}:
             s = "neutral"
-        conf = float(res["data"].get("confidence", 0.72) or 0.72)
+        try:
+            conf = float(res["data"].get("confidence", 0.72) or 0.72)
+        except Exception:
+            conf = 0.72
         conf = max(0.3, min(0.99, conf))
-        reason = str(res["data"].get("reason", "Inferred from turn context"))[:180]
+        reason = str(res["data"].get("reason", "Inferred from turn context"))[:160]
         return {
             "sentiment": s,
             "confidence": round(conf, 2),
@@ -369,7 +389,6 @@ def evaluate_sentiment_ai(user_message: str, assistant_reply: str) -> dict[str, 
             "latency_ms": res["latency_ms"],
         }
 
-    # Deterministic fallback heuristic
     um = (user_message or "").lower()
     ar = (assistant_reply or "").lower()
     if any(w in um for w in ("thanks", "thank you", "great", "awesome", "helpful", "nice", "perfect", "love")):

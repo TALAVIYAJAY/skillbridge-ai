@@ -12,7 +12,7 @@ from api.analytics import get_dashboard_analytics
 from api.db import check_db_connection, execute, fetch_all, fetch_one
 from api.gemini_service import is_gemini_configured
 from api.mcp_client import ALLOWED_MCP_TOOLS, is_mcp_configured
-from api.pricing import usd_to_inr
+from api.pricing import DEFAULT_CHAT_MODEL, DEFAULT_EMBED_MODEL, usd_to_inr
 from api.rag import (
     REFUSAL_MESSAGE,
     answer_from_kb,
@@ -21,6 +21,8 @@ from api.rag import (
     is_greeting,
     is_job_search_intent,
     load_kb,
+    load_kb_embeddings,
+    resolve_followup_query,
     retrieve_kb_chunks,
 )
 from api.resume_service import (
@@ -32,7 +34,7 @@ from api.resume_service import (
 
 load_dotenv()
 
-app = FastAPI(title="SkillBridge AI API", version="1.0.0")
+app = FastAPI(title="SkillBridge AI API", version="1.1.0")
 
 app.add_middleware(
     CORSMiddleware,
@@ -191,6 +193,7 @@ class FeedbackRequest(BaseModel):
 def health() -> dict:
     db_status = check_db_connection()
     kb = load_kb()
+    embs = load_kb_embeddings()
     return {
         "status": "ok",
         "service": "skillbridge-ai",
@@ -199,15 +202,19 @@ def health() -> dict:
             "source": kb.get("source"),
             "pages": kb.get("total_pages"),
             "chunks": kb.get("total_chunks"),
+            "embeddings_loaded": bool(embs and embs.get("count")),
+            "embedding_model": embs.get("model") if embs else None,
+            "embedding_dims": embs.get("dims") if embs else 0,
+        },
+        "ai": {
+            "primary_model": DEFAULT_CHAT_MODEL,
+            "embed_model": DEFAULT_EMBED_MODEL,
+            "gemini_configured": is_gemini_configured(),
         },
         "mcp": {
             "configured": is_mcp_configured(),
             "allowed_tools": sorted(ALLOWED_MCP_TOOLS),
             "post_job_blocked": True,
-        },
-        "env": {
-            "gemini_configured": is_gemini_configured(),
-            "mcp_configured": is_mcp_configured(),
         },
     }
 
@@ -235,6 +242,17 @@ def list_conversations(x_workspace_id: Optional[str] = Header(default=None)) -> 
             "total_cost_inr": usd_to_inr(cost),
         })
     return {"workspace_id": ws, "conversations": items}
+
+
+@app.delete("/api/py/conversations")
+def clear_all_conversations(x_workspace_id: Optional[str] = Header(default=None)) -> dict:
+    """WhatsApp-style 'Clear all chats' — resets ONLY the caller's isolated workspace."""
+    ws = _safe_workspace(x_workspace_id)
+    count_row = fetch_one("SELECT COUNT(*) AS cnt FROM conversations WHERE workspace_id = ?", (ws,))
+    deleted_count = int(count_row["cnt"]) if count_row else 0
+    for tbl in ("feedback_events", "sentiment_logs", "usage_logs", "resume_analyses", "messages", "conversations"):
+        execute(f"DELETE FROM {tbl} WHERE workspace_id = ?", (ws,))
+    return {"cleared": True, "deleted_conversations": deleted_count}
 
 
 @app.get("/api/py/conversations/{conversation_id}")
@@ -321,7 +339,8 @@ def chat(
     )
     history = list(reversed(history_rows))
 
-    category = categorize_question(user_text, is_resume=False)
+    retrieval_query = resolve_followup_query(user_text, history)
+    category = categorize_question(retrieval_query, is_resume=False)
     user_msg_id = str(uuid.uuid4())
     asst_msg_id = str(uuid.uuid4())
     now = _now_iso()
@@ -346,11 +365,10 @@ def chat(
 
     if is_greeting(user_text):
         reply_text = (
-            "Hello! I'm the **Alumnx AI Assistant**. I can help you with:\n\n"
-            "• **Programs & pricing** (AI FDE Accelerator, Personalised Mentorship)\n"
+            "Hello! I'm the **Alumnx AI Assistant**. You can ask me about:\n"
+            "• **Programs & fees** (AI FDE Accelerator, Personalised Mentorship)\n"
             "• **Curriculum, Vijender Pochampally, projects & alumni stories**\n"
-            "• **Live job search** — ask like *\"find Python AI jobs\"* or *\"recent jobs\"*\n"
-            "• **Resume matching** — click the paperclip icon to upload a PDF or DOCX resume"
+            "• **Live jobs** — e.g. *\"find Python AI jobs\"* or upload your **PDF/DOCX resume**"
         )
     elif is_job_search_intent(user_text):
         job_res = search_jobs_by_text(user_text, top_n=8)
@@ -368,7 +386,21 @@ def chat(
             )
             grounded = False
     else:
-        rag = retrieve_kb_chunks(user_text, top_k=4, use_dense=False)
+        rag = retrieve_kb_chunks(retrieval_query, top_k=4, use_dense=True)
+        if rag.get("embed_tokens"):
+            _log_usage(
+                conv_id, asst_msg_id, ws,
+                stage="kb_embedding",
+                model=rag["embed_model"],
+                tokens_in=rag["embed_tokens"],
+                tokens_out=0,
+                cost_usd=rag["embed_cost_usd"],
+                latency_ms=rag["embed_latency_ms"],
+            )
+            total_in += rag["embed_tokens"]
+            total_cost += rag["embed_cost_usd"]
+            total_latency += rag["embed_latency_ms"]
+
         if not rag["grounded"]:
             reply_text = REFUSAL_MESSAGE
             grounded = False
@@ -496,7 +528,6 @@ async def upload_resume(
         (user_msg_id, conv_id, ws, f"Uploaded resume: {filename} ({file_type.upper()}, processed in memory)", now),
     )
 
-    # 1. Extract structured non-PII profile
     prof_res = extract_resume_profile(resume_text)
     profile = prof_res["profile"]
 
@@ -516,11 +547,9 @@ async def upload_resume(
             latency_ms=prof_res["latency_ms"],
         )
 
-    # 2. Multi-tool read-only MCP search + custom re-ranking
     match_res = find_ranked_jobs_for_resume(resume_text, profile, top_n=8)
     jobs = match_res["jobs"]
 
-    # Store only non-PII summary
     execute(
         """
         INSERT INTO resume_analyses (
@@ -544,11 +573,10 @@ async def upload_resume(
 
     if jobs:
         reply_text = (
-            f"I analyzed your **{file_type.upper()}** resume in memory (not saved to disk) and checked "
-            f"**{match_res['total_candidates']} unique jobs** across {len(match_res['tools_called'])} read-only "
-            f"Alumnx MCP tools.\n\n"
-            f"Here are your **top {len(jobs)} re-ranked matches**, scored by experience fit "
-            f"(`{profile.get('experience_years', 0)} yrs`), skill/title relevance, and multi-tool consensus:"
+            f"I analyzed your **{file_type.upper()}** resume in memory and checked "
+            f"**{match_res['total_candidates']} unique roles** across {len(match_res['tools_called'])} read-only "
+            f"Alumnx MCP tools. Here are your **top {len(jobs)} matches** ranked by experience fit "
+            f"(`{profile.get('experience_years', 0)} yrs`) and skill overlap:"
         )
     else:
         reply_text = (
@@ -565,7 +593,6 @@ async def upload_resume(
         "tools_called": match_res["tools_called"],
     }
 
-    # AI-evaluated sentiment placeholder
     execute(
         """
         INSERT INTO sentiment_logs (
@@ -631,7 +658,6 @@ def submit_feedback(
     if not msg:
         raise HTTPException(status_code=404, detail="Message not found")
 
-    # Replace previous rating for this message if user updates their click
     execute(
         "DELETE FROM feedback_events WHERE message_id = ? AND workspace_id = ?",
         (body.message_id, ws),

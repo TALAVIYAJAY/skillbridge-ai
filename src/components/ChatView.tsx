@@ -2,6 +2,7 @@
 
 import { useEffect, useRef, useState } from "react";
 import {
+  AlertTriangle,
   ChevronDown,
   ChevronUp,
   Coins,
@@ -11,18 +12,22 @@ import {
   Meh,
   Menu,
   MessageSquarePlus,
+  MoreVertical,
   Paperclip,
+  RotateCcw,
   Send,
   Smile,
   Trash2,
   X,
 } from "lucide-react";
 import {
+  clearAllConversations,
   deleteConversation,
   formatCost,
   formatTime,
   getConversation,
   listConversations,
+  resetLocalWorkspaceId,
   sendChatMessage,
   submitFeedback,
   uploadResume,
@@ -43,6 +48,12 @@ const QUICK_PROMPTS = [
   "What is the weather in Mumbai today?",
 ];
 
+type ConfirmAction =
+  | { type: "delete_one"; id: string; title: string }
+  | { type: "clear_all" }
+  | { type: "reset_workspace" }
+  | null;
+
 export function ChatView() {
   const [conversations, setConversations] = useState<ConversationSummary[]>([]);
   const [activeId, setActiveId] = useState<string | null>(null);
@@ -56,6 +67,10 @@ export function ChatView() {
   const [error, setError] = useState("");
   const [expandedCostId, setExpandedCostId] = useState<string | null>(null);
   const [sidebarOpen, setSidebarOpen] = useState(false);
+  const [sidebarMenuOpen, setSidebarMenuOpen] = useState(false);
+  const [chatMenuOpen, setChatMenuOpen] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
+  const [busyConfirm, setBusyConfirm] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
@@ -74,13 +89,12 @@ export function ChatView() {
       const list = await listConversations();
       setConversations(list);
       if (selectId) {
-        const found = list.find((c) => c.id === selectId) || null;
-        setActiveSummary(found);
+        setActiveSummary(list.find((c) => c.id === selectId) || null);
       } else if (activeId) {
         setActiveSummary(list.find((c) => c.id === activeId) || null);
       }
     } catch {
-      // ignore initial offline error cleanly
+      // ignore initial load error cleanly
     } finally {
       setLoadingList(false);
     }
@@ -88,6 +102,7 @@ export function ChatView() {
 
   async function openConversation(id: string) {
     setSidebarOpen(false);
+    setChatMenuOpen(false);
     setError("");
     setActiveId(id);
     setLoadingChat(true);
@@ -104,22 +119,38 @@ export function ChatView() {
 
   function startNewChat() {
     setSidebarOpen(false);
+    setSidebarMenuOpen(false);
+    setChatMenuOpen(false);
     setActiveId(null);
     setActiveSummary(null);
     setMessages([]);
     setError("");
   }
 
-  async function handleDelete(e: React.MouseEvent, id: string) {
-    e.stopPropagation();
+  async function runConfirmedAction() {
+    if (!confirmAction) return;
+    setBusyConfirm(true);
+    setError("");
     try {
-      await deleteConversation(id);
-      if (activeId === id) {
+      if (confirmAction.type === "delete_one") {
+        await deleteConversation(confirmAction.id);
+        if (activeId === confirmAction.id) startNewChat();
+        await refreshConversations();
+      } else if (confirmAction.type === "clear_all") {
+        await clearAllConversations();
         startNewChat();
+        setConversations([]);
+      } else if (confirmAction.type === "reset_workspace") {
+        await clearAllConversations();
+        resetLocalWorkspaceId();
+        startNewChat();
+        setConversations([]);
       }
-      await refreshConversations();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to delete chat.");
+      setError(err instanceof Error ? err.message : "Action failed.");
+    } finally {
+      setBusyConfirm(false);
+      setConfirmAction(null);
     }
   }
 
@@ -173,7 +204,13 @@ export function ChatView() {
   }
 
   return (
-    <div className="flex h-[calc(100vh-3.5rem)] w-full overflow-hidden bg-[#f0f2f5]">
+    <div
+      className="flex h-[calc(100vh-3.5rem)] w-full overflow-hidden bg-[#f0f2f5]"
+      onClick={() => {
+        if (sidebarMenuOpen) setSidebarMenuOpen(false);
+        if (chatMenuOpen) setChatMenuOpen(false);
+      }}
+    >
       {/* Mobile backdrop */}
       {sidebarOpen && (
         <div
@@ -188,7 +225,7 @@ export function ChatView() {
           sidebarOpen ? "translate-x-0" : "-translate-x-full"
         }`}
       >
-        <div className="flex h-14 items-center justify-between border-b border-[#e9edef] bg-[#f0f2f5] px-3">
+        <div className="relative flex h-14 items-center justify-between border-b border-[#e9edef] bg-[#f0f2f5] px-3">
           <div className="text-sm font-semibold text-[#111b21]">Chats</div>
           <div className="flex items-center gap-1">
             <button
@@ -199,6 +236,55 @@ export function ChatView() {
               <MessageSquarePlus className="h-3.5 w-3.5" />
               New
             </button>
+
+            {/* WhatsApp-style sidebar settings menu */}
+            <div className="relative" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                onClick={() => setSidebarMenuOpen((v) => !v)}
+                className="rounded-full p-1.5 text-[#54656f] transition hover:bg-black/5"
+                title="Chat options"
+                aria-label="Chat options"
+              >
+                <MoreVertical className="h-4 w-4" />
+              </button>
+              {sidebarMenuOpen && (
+                <div className="absolute right-0 top-9 z-40 w-52 rounded-xl border border-[#e9edef] bg-white py-1.5 shadow-lg">
+                  <button
+                    type="button"
+                    onClick={startNewChat}
+                    className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs text-[#111b21] hover:bg-[#f5f6f6]"
+                  >
+                    <MessageSquarePlus className="h-3.5 w-3.5 text-[#54656f]" />
+                    New chat
+                  </button>
+                  <button
+                    type="button"
+                    disabled={conversations.length === 0}
+                    onClick={() => {
+                      setSidebarMenuOpen(false);
+                      setConfirmAction({ type: "clear_all" });
+                    }}
+                    className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs text-red-600 hover:bg-red-50 disabled:opacity-40"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    Clear all chats
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSidebarMenuOpen(false);
+                      setConfirmAction({ type: "reset_workspace" });
+                    }}
+                    className="flex w-full items-center gap-2.5 border-t border-[#f0f2f5] px-3.5 py-2 text-left text-xs text-amber-700 hover:bg-amber-50"
+                  >
+                    <RotateCcw className="h-3.5 w-3.5" />
+                    Reset my workspace
+                  </button>
+                </div>
+              )}
+            </div>
+
             <button
               type="button"
               onClick={() => setSidebarOpen(false)}
@@ -245,7 +331,10 @@ export function ChatView() {
                   </div>
                   <button
                     type="button"
-                    onClick={(e) => handleDelete(e, c.id)}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      setConfirmAction({ type: "delete_one", id: c.id, title: c.title });
+                    }}
                     className="rounded p-1 text-[#8696a0] opacity-0 transition hover:bg-red-50 hover:text-red-600 group-hover:opacity-100"
                     title="Delete chat"
                   >
@@ -258,7 +347,7 @@ export function ChatView() {
         </div>
 
         <div className="border-t border-[#e9edef] bg-[#f8fafc] px-3 py-2 text-[10px] leading-snug text-[#667781]">
-          History is isolated per browser workspace. Resumes are parsed in memory and never stored as raw files.
+          Private workspace isolation. Resumes are parsed in memory and never saved as files.
         </div>
       </aside>
 
@@ -283,23 +372,68 @@ export function ChatView() {
                 {activeSummary ? activeSummary.title : "Alumnx AI Assistant"}
               </div>
               <div className="truncate text-[11px] text-[#54656f]">
-                Online • Grounded Knowledge Base + Read-Only Jobs MCP
+                Online • Hybrid RAG + Read-Only Jobs MCP
               </div>
             </div>
           </div>
 
-          {activeSummary && (
-            <div className="hidden items-center gap-2 rounded-full bg-white px-3 py-1 text-[11px] text-[#3b4a54] shadow-sm sm:flex">
-              <Coins className="h-3.5 w-3.5 text-[#008069]" />
-              <span>
-                {activeSummary.total_tokens_in + activeSummary.total_tokens_out} tok
-              </span>
-              <span className="text-[#cbd5e1]">|</span>
-              <span className="font-semibold text-[#008069]">
-                {formatCost(activeSummary.total_cost_usd)}
-              </span>
-            </div>
-          )}
+          <div className="flex items-center gap-2">
+            {activeSummary && (
+              <div className="hidden items-center gap-2 rounded-full bg-white px-3 py-1 text-[11px] text-[#3b4a54] shadow-sm sm:flex">
+                <Coins className="h-3.5 w-3.5 text-[#008069]" />
+                <span>
+                  {activeSummary.total_tokens_in + activeSummary.total_tokens_out} tok
+                </span>
+                <span className="text-[#cbd5e1]">|</span>
+                <span className="font-semibold text-[#008069]">
+                  {formatCost(activeSummary.total_cost_usd)}
+                </span>
+              </div>
+            )}
+
+            {activeSummary && (
+              <div className="relative" onClick={(e) => e.stopPropagation()}>
+                <button
+                  type="button"
+                  onClick={() => setChatMenuOpen((v) => !v)}
+                  className="rounded-full p-1.5 text-[#54656f] transition hover:bg-black/5"
+                  aria-label="Active chat options"
+                >
+                  <MoreVertical className="h-4 w-4" />
+                </button>
+                {chatMenuOpen && (
+                  <div className="absolute right-0 top-9 z-40 w-48 rounded-xl border border-[#e9edef] bg-white py-1.5 shadow-lg">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setChatMenuOpen(false);
+                        setConfirmAction({
+                          type: "delete_one",
+                          id: activeSummary.id,
+                          title: activeSummary.title,
+                        });
+                      }}
+                      className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs text-red-600 hover:bg-red-50"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      Delete this chat
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setChatMenuOpen(false);
+                        setConfirmAction({ type: "clear_all" });
+                      }}
+                      className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs text-[#111b21] hover:bg-[#f5f6f6]"
+                    >
+                      <RotateCcw className="h-3.5 w-3.5 text-[#54656f]" />
+                      Clear all chats
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
         </div>
 
         {/* Messages Canvas */}
@@ -319,9 +453,8 @@ export function ChatView() {
                   Ask Alumnx AI Labs Anything
                 </h2>
                 <p className="mt-1 text-xs leading-relaxed text-[#54656f]">
-                  Answers strictly from the Alumnx overview PDF with citations,
-                  tracks tokens &amp; cost per step, and matches uploaded PDF/DOCX
-                  resumes to live jobs via read-only MCP.
+                  Simple, grounded answers from the Alumnx overview PDF with Hybrid
+                  RAG, token &amp; cost tracking, and PDF/DOCX resume-to-job matching.
                 </p>
                 <div className="mt-4 flex flex-wrap justify-center gap-2">
                   {QUICK_PROMPTS.map((q) => (
@@ -346,17 +479,17 @@ export function ChatView() {
               </div>
             </div>
           ) : (
-            <div className="mx-auto max-w-4xl space-y-3">
+            <div className="mx-auto max-w-4xl space-y-2.5">
               {messages.map((m) => {
                 const isUser = m.role === "user";
-                const costOpen = expandedCostId === m.id;
+                const detailsOpen = expandedCostId === m.id;
                 return (
                   <div
                     key={m.id}
                     className={`flex ${isUser ? "justify-end" : "justify-start"}`}
                   >
                     <div
-                      className={`max-w-[90%] rounded-xl px-3.5 py-2.5 shadow-sm sm:max-w-[82%] ${
+                      className={`max-w-[90%] rounded-xl px-3.5 py-2 shadow-sm sm:max-w-[80%] ${
                         isUser
                           ? "rounded-tr-none bg-[#d9fdd3]"
                           : "rounded-tl-none border border-[#e9edef] bg-white"
@@ -369,7 +502,7 @@ export function ChatView() {
                         <div className="mt-2 rounded-lg border border-[#e9edef] bg-[#f8fafc] p-2.5">
                           <div className="text-[11px] font-semibold text-[#111b21]">
                             Extracted Profile ({m.resume_summary.file_type},{" "}
-                            {m.resume_summary.experience_years} yrs exp)
+                            {m.resume_summary.experience_years} yrs work exp)
                           </div>
                           <div className="mt-1.5 flex flex-wrap gap-1">
                             {m.resume_summary.skills.map((sk) => (
@@ -389,33 +522,20 @@ export function ChatView() {
                         <JobCards jobs={m.jobs} />
                       )}
 
-                      {/* Grounding / Refusal / Sources */}
-                      {!isUser && (m.sources?.length > 0 || m.refused) && (
-                        <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                          {m.refused ? (
-                            <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-800 ring-1 ring-amber-200">
-                              Out of Knowledge Base (Refused)
-                            </span>
-                          ) : (
-                            m.sources.slice(0, 3).map((s, idx) => (
-                              <span
-                                key={idx}
-                                className="rounded-full bg-[#f0f2f5] px-2 py-0.5 text-[10px] text-[#54656f]"
-                              >
-                                {s.section}
-                                {s.page_start ? ` (p.${s.page_start})` : ""}
-                              </span>
-                            ))
-                          )}
+                      {/* Subtle refused badge only when out of KB */}
+                      {!isUser && m.refused && (
+                        <div className="mt-1.5">
+                          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-800 ring-1 ring-amber-200">
+                            Out of Knowledge Base
+                          </span>
                         </div>
                       )}
 
-                      {/* Assistant footer: Feedback + Cost drawer + Timestamp */}
+                      {/* Clean, subtle single footer row */}
                       {!isUser ? (
-                        <div className="mt-2.5 border-t border-[#f0f2f5] pt-2">
+                        <div className="mt-2 border-t border-[#f0f2f5] pt-1.5">
                           <div className="flex flex-wrap items-center justify-between gap-2">
-                            {/* Feedback buttons */}
-                            <div className="flex items-center gap-1">
+                            <div className="flex items-center gap-0.5">
                               {(
                                 [
                                   { key: "happy", label: "Happy", Icon: Smile },
@@ -429,45 +549,40 @@ export function ChatView() {
                                     key={key}
                                     type="button"
                                     onClick={() => handleFeedback(m.id, key)}
-                                    title={`Mark as ${label}`}
-                                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10.5px] font-medium transition ${
+                                    title={label}
+                                    className={`inline-flex items-center gap-1 rounded-full px-1.5 py-0.5 text-[10px] transition ${
                                       selected
                                         ? key === "happy"
-                                          ? "bg-emerald-100 text-emerald-800 ring-1 ring-emerald-300"
+                                          ? "bg-emerald-100 font-semibold text-emerald-800"
                                           : key === "neutral"
-                                          ? "bg-amber-100 text-amber-800 ring-1 ring-amber-300"
-                                          : "bg-red-100 text-red-800 ring-1 ring-red-300"
-                                        : "bg-[#f8fafc] text-[#667781] hover:bg-[#e9edef]"
+                                          ? "bg-amber-100 font-semibold text-amber-800"
+                                          : "bg-red-100 font-semibold text-red-800"
+                                        : "text-[#8696a0] hover:bg-[#f0f2f5] hover:text-[#3b4a54]"
                                     }`}
                                   >
                                     <Icon className="h-3 w-3" />
-                                    {label}
+                                    <span className="hidden sm:inline">{label}</span>
                                   </button>
                                 );
                               })}
-                              {m.human_feedback ? (
-                                <span className="ml-1 text-[9.5px] font-semibold text-emerald-700">
+                              {m.human_feedback && (
+                                <span className="ml-1 text-[9.5px] font-medium text-emerald-700">
                                   Human
                                 </span>
-                              ) : m.ai_sentiment ? (
-                                <span className="ml-1 text-[9.5px] text-[#667781]">
-                                  AI: {m.ai_sentiment.sentiment}
-                                </span>
-                              ) : null}
+                              )}
                             </div>
 
-                            {/* Token & cost toggle + time */}
-                            <div className="flex items-center gap-2 text-[10px] text-[#667781]">
+                            <div className="flex items-center gap-2 text-[10px] text-[#8696a0]">
                               <button
                                 type="button"
                                 onClick={() =>
-                                  setExpandedCostId(costOpen ? null : m.id)
+                                  setExpandedCostId(detailsOpen ? null : m.id)
                                 }
-                                className="inline-flex items-center gap-1 rounded bg-[#f0f2f5] px-1.5 py-0.5 font-medium text-[#54656f] hover:bg-[#e9edef]"
+                                className="inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[#667781] transition hover:bg-[#f0f2f5]"
                               >
                                 <Coins className="h-2.5 w-2.5 text-[#008069]" />
                                 {m.tokens_in + m.tokens_out} tok • {formatCost(m.cost_usd)}
-                                {costOpen ? (
+                                {detailsOpen ? (
                                   <ChevronUp className="h-2.5 w-2.5" />
                                 ) : (
                                   <ChevronDown className="h-2.5 w-2.5" />
@@ -477,17 +592,40 @@ export function ChatView() {
                             </div>
                           </div>
 
-                          {costOpen && (
-                            <div className="mt-2 rounded-lg border border-[#e9edef] bg-[#f8fafc] p-2 text-[10.5px] text-[#3b4a54]">
+                          {/* Expandable drawer: Sources + Stage-wise token/cost + AI sentiment */}
+                          {detailsOpen && (
+                            <div className="mt-2 space-y-1.5 rounded-lg border border-[#e9edef] bg-[#f8fafc] p-2.5 text-[10.5px] text-[#3b4a54]">
                               <div className="flex flex-wrap gap-x-4 gap-y-1 font-medium">
                                 <span>In: {m.tokens_in} tok</span>
                                 <span>Out: {m.tokens_out} tok</span>
-                                <span>Est. Cost: {formatCost(m.cost_usd)} (₹{m.cost_inr.toFixed(4)})</span>
+                                <span>
+                                  Cost: {formatCost(m.cost_usd)} (₹{m.cost_inr.toFixed(4)})
+                                </span>
                                 <span>Latency: {m.latency_ms} ms</span>
                                 <span>Category: {m.category || "General"}</span>
+                                {!m.human_feedback && m.ai_sentiment && (
+                                  <span>
+                                    AI Sentiment: {m.ai_sentiment.sentiment.replace("_", " ")} (
+                                    {Math.round(m.ai_sentiment.confidence * 100)}%)
+                                  </span>
+                                )}
                               </div>
+
+                              {m.sources?.length > 0 && (
+                                <div className="border-t border-[#e9edef] pt-1.5">
+                                  <span className="font-semibold text-[#54656f]">Sources: </span>
+                                  {m.sources.map((s, idx) => (
+                                    <span key={idx} className="text-[#54656f]">
+                                      {idx > 0 ? " · " : ""}
+                                      {s.section}
+                                      {s.page_start ? ` (p.${s.page_start})` : ""}
+                                    </span>
+                                  ))}
+                                </div>
+                              )}
+
                               {m.usage_breakdown?.length > 0 && (
-                                <div className="mt-1.5 space-y-0.5 border-t border-[#e9edef] pt-1 text-[10px] text-[#54656f]">
+                                <div className="space-y-0.5 border-t border-[#e9edef] pt-1.5 text-[10px] text-[#54656f]">
                                   {m.usage_breakdown.map((u, i) => (
                                     <div key={i} className="flex justify-between gap-2">
                                       <span>
@@ -519,7 +657,7 @@ export function ChatView() {
                     <Loader2 className="h-3.5 w-3.5 animate-spin text-[#008069]" />
                     {uploading
                       ? "Parsing resume & ranking Alumnx MCP jobs..."
-                      : "Searching Alumnx Knowledge Base..."}
+                      : "Searching knowledge base..."}
                   </div>
                 </div>
               )}
@@ -583,6 +721,64 @@ export function ChatView() {
           </button>
         </div>
       </section>
+
+      {/* Professional Confirmation Modal */}
+      {confirmAction && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={() => !busyConfirm && setConfirmAction(null)}
+        >
+          <div
+            className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-red-50 text-red-600">
+                <AlertTriangle className="h-4 w-4" />
+              </div>
+              <div>
+                <h3 className="text-sm font-semibold text-[#111b21]">
+                  {confirmAction.type === "delete_one"
+                    ? "Delete this chat?"
+                    : confirmAction.type === "clear_all"
+                    ? "Clear all chats?"
+                    : "Reset my workspace?"}
+                </h3>
+                <p className="mt-1 text-xs leading-relaxed text-[#54656f]">
+                  {confirmAction.type === "delete_one"
+                    ? `"${confirmAction.title}" and its messages will be permanently removed from your workspace.`
+                    : confirmAction.type === "clear_all"
+                    ? "All conversations, resume summaries, and feedback in your private workspace will be deleted. Other users are not affected."
+                    : "This deletes all your chats and generates a brand-new anonymous workspace ID for this browser."}
+                </p>
+              </div>
+            </div>
+            <div className="mt-5 flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={busyConfirm}
+                onClick={() => setConfirmAction(null)}
+                className="rounded-full border border-[#d1d7db] bg-white px-4 py-1.5 text-xs font-medium text-[#3b4a54] hover:bg-[#f5f6f6]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busyConfirm}
+                onClick={runConfirmedAction}
+                className="inline-flex items-center gap-1.5 rounded-full bg-red-600 px-4 py-1.5 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-60"
+              >
+                {busyConfirm && <Loader2 className="h-3 w-3 animate-spin" />}
+                {confirmAction.type === "delete_one"
+                  ? "Delete"
+                  : confirmAction.type === "clear_all"
+                  ? "Clear all"
+                  : "Reset"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

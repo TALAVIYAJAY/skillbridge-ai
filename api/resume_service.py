@@ -1,5 +1,6 @@
 import io
 import re
+from datetime import datetime
 from typing import Any
 
 from api.gemini_service import generate_json
@@ -21,10 +22,7 @@ KNOWN_SKILLS = [
 
 
 def extract_resume_text(filename: str, content_bytes: bytes) -> tuple[str, str]:
-    """Extract plain text from PDF or DOCX strictly in memory (nothing saved to disk).
-
-    Returns (text, file_type).
-    """
+    """Extract plain text from PDF or DOCX strictly in memory (nothing saved to disk)."""
     if not content_bytes:
         raise ValueError("Uploaded file is empty.")
     if len(content_bytes) > MAX_RESUME_BYTES:
@@ -49,7 +47,6 @@ def extract_resume_text(filename: str, content_bytes: bytes) -> tuple[str, str]:
             raise ValueError("Could not extract readable text from this PDF.")
         return text[:15000], "pdf"
 
-    # .docx
     from docx import Document
 
     doc = Document(io.BytesIO(content_bytes))
@@ -65,6 +62,71 @@ def extract_resume_text(filename: str, content_bytes: bytes) -> tuple[str, str]:
     return text[:15000], "docx"
 
 
+def _extract_work_section_years(text: str) -> float:
+    """Estimate work experience strictly from the Work Experience section (ignores Education dates!)."""
+    # 1. Explicit "X years of experience" mention
+    m = re.search(r"(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)\s+(?:of\s+)?experience", text, flags=re.IGNORECASE)
+    if m:
+        return round(float(m.group(1)), 1)
+
+    # 2. Slice ONLY the Work Experience / Experience section so Education years (2018-2024) are excluded
+    sec_match = re.search(
+        r"(?:work\s+experience|professional\s+experience|employment\s+history|\bexperience\b)(.*?)(?:\n\s*(?:education|projects|achievements|certifications|skills|publications)\b|\Z)",
+        text,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+    section = sec_match.group(1) if sec_match else ""
+    if not section:
+        return 0.0
+
+    # Match date ranges like "12/2023 - present", "Jan 2023 - Aug 2026", "2023 - 2025"
+    now = datetime.now()
+    now_val = now.year + (now.month - 1) / 12.0
+    total_months = 0.0
+
+    month_map = {
+        "jan": 1, "feb": 2, "mar": 3, "apr": 4, "may": 5, "jun": 6,
+        "jul": 7, "aug": 8, "sep": 9, "sept": 9, "oct": 10, "nov": 11, "dec": 12,
+    }
+
+    def _to_val(token: str) -> float:
+        t = token.strip().lower()
+        if t in {"present", "current", "now", "till date"}:
+            return now_val
+        mm_yyyy = re.fullmatch(r"(\d{1,2})\s*/\s*(20\d{2})", t)
+        if mm_yyyy:
+            mo = max(1, min(12, int(mm_yyyy.group(1))))
+            yr = int(mm_yyyy.group(2))
+            return yr + (mo - 1) / 12.0
+        mon_yyyy = re.fullmatch(r"([a-z]{3,9})\.?\s*(20\d{2})", t)
+        if mon_yyyy and mon_yyyy.group(1)[:3] in month_map:
+            mo = month_map[mon_yyyy.group(1)[:3]]
+            yr = int(mon_yyyy.group(2))
+            return yr + (mo - 1) / 12.0
+        yr_only = re.fullmatch(r"(20\d{2})", t)
+        if yr_only:
+            return float(int(yr_only.group(1)))
+        return -1.0
+
+    range_pat = re.compile(
+        r"((?:\d{1,2}\s*/\s*20\d{2})|(?:[A-Za-z]{3,9}\.?\s*20\d{2})|(?:20\d{2}))"
+        r"\s*(?:-|–|—|to)\s*"
+        r"((?:\d{1,2}\s*/\s*20\d{2})|(?:[A-Za-z]{3,9}\.?\s*20\d{2})|(?:20\d{2})|present|current|now|till\s+date)",
+        flags=re.IGNORECASE,
+    )
+    for m_r in range_pat.finditer(section):
+        s_val = _to_val(m_r.group(1))
+        e_val = _to_val(m_r.group(2))
+        if s_val > 0 and e_val >= s_val:
+            span = (e_val - s_val) * 12.0
+            if 0 < span <= 240:
+                total_months += span
+
+    if total_months > 0:
+        return round(min(25.0, total_months / 12.0), 1)
+    return 0.0
+
+
 def _regex_extract_profile(text: str) -> dict[str, Any]:
     lower = text.lower()
     skills = []
@@ -73,20 +135,7 @@ def _regex_extract_profile(text: str) -> dict[str, Any]:
         if re.search(pat, lower):
             skills.append(sk.title() if sk not in {"sql", "rag", "mcp", "llm", "nlp", "aws", "gcp", "ci/cd", "c++", "html", "css"} else sk.upper())
 
-    exp_years = 0.0
-    m = re.search(r"(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)\s+(?:of\s+)?experience", lower)
-    if m:
-        exp_years = float(m.group(1))
-    else:
-        # Infer from year ranges like 2023 - 2026 or 12/2023 - present
-        years = [int(y) for y in re.findall(r"\b(201\d|202\d)\b", text)]
-        if "present" in lower and years:
-            work_years = [y for y in years if y >= 2018]
-            if work_years:
-                # Conservative span estimate
-                exp_years = max(0.0, min(15.0, float(2026 - max(2019, min(work_years)))))
-        if exp_years == 0.0 and ("intern" in lower or "fresher" in lower or "b.tech" in lower):
-            exp_years = 1.0
+    exp_years = _extract_work_section_years(text)
 
     roles = []
     if any(k in lower for k in ("ai", "llm", "rag", "agent", "langchain", "langgraph")):
@@ -102,7 +151,7 @@ def _regex_extract_profile(text: str) -> dict[str, Any]:
 
     return {
         "skills": list(dict.fromkeys(skills))[:18],
-        "experience_years": round(exp_years, 1),
+        "experience_years": exp_years,
         "target_roles": roles[:4],
         "education_summary": "Parsed from resume",
         "search_keywords": roles[:2],
@@ -110,15 +159,19 @@ def _regex_extract_profile(text: str) -> dict[str, Any]:
 
 
 def extract_resume_profile(resume_text: str) -> dict[str, Any]:
-    """Use Gemini to extract structured non-PII profile; fallback to regex parser."""
+    """Use Gemini REST to extract non-PII technical profile with accurate WORK experience years."""
+    today_str = datetime.now().strftime("%B %Y")
     prompt = (
-        "Extract ONLY non-PII technical profile fields from this resume (do NOT include name, email, phone, or address).\n"
+        f"Today's date is {today_str}.\n"
+        "Extract ONLY non-PII technical profile fields from this resume (NO name, email, phone, or address).\n"
+        "IMPORTANT: Calculate `experience_years` STRICTLY from paid Work Experience dates ONLY. "
+        "Do NOT include Education / B.Tech / Diploma / college years!\n"
         "Return JSON with exact keys:\n"
         '{"skills": ["..."], "experience_years": 2.5, "target_roles": ["..."], '
-        '"education_summary": "short degree summary", "search_keywords": ["short keyword 1", "short keyword 2"]}\n\n'
+        '"education_summary": "short degree summary", "search_keywords": ["short role keyword 1", "short role keyword 2"]}\n\n'
         f"Resume text:\n{resume_text[:8000]}"
     )
-    res = generate_json(prompt=prompt, temperature=0.1, max_output_tokens=400)
+    res = generate_json(prompt=prompt, temperature=0.05, max_output_tokens=400)
     if res["ok"] and isinstance(res.get("data"), dict):
         d = res["data"]
         skills = [str(s).strip() for s in (d.get("skills") or []) if str(s).strip()][:20]
@@ -127,7 +180,7 @@ def extract_resume_profile(resume_text: str) -> dict[str, Any]:
         try:
             exp_y = float(d.get("experience_years", 0) or 0)
         except Exception:
-            exp_y = 0.0
+            exp_y = _extract_work_section_years(resume_text)
         if skills or roles:
             return {
                 "profile": {
@@ -155,7 +208,6 @@ def extract_resume_profile(resume_text: str) -> dict[str, Any]:
 
 
 def _parse_exp_range(exp_str: str) -> tuple[float, float]:
-    """Parse strings like '2+ yrs', '3-5 yrs', '0 to 2 years' into (min_y, max_y)."""
     s = (exp_str or "").lower()
     m_range = re.search(r"(\d+(?:\.\d+)?)\s*(?:-|to)\s*(\d+(?:\.\d+)?)", s)
     if m_range:
@@ -247,14 +299,13 @@ def _score_and_rank_job(job: dict[str, Any], profile: dict[str, Any]) -> dict[st
 
     score = max(12, min(98, exp_pts + role_pts + consensus_pts + mode_pts - penalty))
 
-    # Build clean matched & missing skill cues
     matched_skills = list(dict.fromkeys(matched_signals))[:4]
     if not matched_skills and sources:
         matched_skills = [s.title() for s in profile.get("skills", [])[:3]]
 
     missing_skills = []
     if user_exp < min_exp:
-        missing_skills.append(f"{min_exp:g}+ yrs experience (profile: {user_exp:g} yrs)")
+        missing_skills.append(f"{min_exp:g}+ yrs exp (profile: {user_exp:g} yrs)")
     if "graphrag" in title_l and "graphrag" not in user_skills:
         missing_skills.append("GraphRAG")
     if "security" in title_l and "security" not in user_skills:
@@ -298,11 +349,8 @@ def find_ranked_jobs_for_resume(resume_text: str, profile: dict[str, Any], top_n
             else:
                 merged[key] = {**j, "source_tools": [tool_name]}
 
-    # 1. Targeted resume eligibility search
     _merge(call_mcp_tool("search_jobs_by_resume", {"resumeText": resume_text[:6000], "topN": 10}), "search_jobs_by_resume")
-    # 2. Broader match_jobs recall
     _merge(call_mcp_tool("match_jobs", {"resumeText": resume_text[:6000], "topN": 10}), "match_jobs")
-    # 3. Targeted keyword search on top extracted role
     kw = (profile.get("search_keywords") or profile.get("target_roles") or ["AI Engineer"])[0]
     _merge(call_mcp_tool("search_jobs_by_keyword", {"keyword": kw, "topN": 8}), "search_jobs_by_keyword")
 
@@ -318,7 +366,6 @@ def find_ranked_jobs_for_resume(resume_text: str, profile: dict[str, Any], top_n
 
 
 def search_jobs_by_text(query: str, top_n: int = 8) -> dict[str, Any]:
-    """Handle natural-language job searches inside chat (read-only MCP)."""
     q = (query or "").lower()
     if "recent" in q or "latest" in q:
         res = call_mcp_tool("get_recent_jobs", {})
@@ -327,7 +374,6 @@ def search_jobs_by_text(query: str, top_n: int = 8) -> dict[str, Any]:
         res = call_mcp_tool("get_alumni_jobs", {"topN": top_n})
         tool_used = "get_alumni_jobs"
     else:
-        # Clean filler words to extract crisp keyword
         kw = re.sub(
             r"\b(find|search|show|me|give|latest|active|open|jobs|job|roles|role|openings|opening|for|in|please|on|alumnx)\b",
             " ",
