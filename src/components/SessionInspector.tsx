@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import {
+  ArrowLeft,
   Bot,
   Clock,
   Coins,
@@ -23,6 +24,8 @@ import type { AdminConversationDetail, AdminSession } from "@/types/app";
 import { JobCards } from "./JobCards";
 import { MessageText } from "./MessageText";
 
+type MobilePane = "sessions" | "chats" | "detail";
+
 export function SessionInspector({
   initialChatId,
 }: {
@@ -36,6 +39,9 @@ export function SessionInspector({
   const [loadingDetail, setLoadingDetail] = useState(false);
   const [search, setSearch] = useState("");
   const [error, setError] = useState("");
+  const [mobilePane, setMobilePane] = useState<MobilePane>(
+    initialChatId ? "detail" : "sessions"
+  );
 
   useEffect(() => {
     let active = true;
@@ -53,6 +59,7 @@ export function SessionInspector({
           if (owner) {
             setSelectedWs(owner.workspace_id);
             setSelectedChatId(initialChatId);
+            setMobilePane("detail");
             return;
           }
         }
@@ -112,7 +119,7 @@ export function SessionInspector({
 
   if (loadingSessions) {
     return (
-      <div className="flex min-h-[420px] items-center justify-center rounded-2xl border border-[#e9edef] bg-white text-sm text-[#54656f]">
+      <div className="flex min-h-0 flex-1 items-center justify-center rounded-2xl border border-[#e9edef] bg-white text-sm text-[#54656f]">
         <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#008069]" />
         Loading browser sessions...
       </div>
@@ -129,17 +136,21 @@ export function SessionInspector({
 
   if (sessions.length === 0) {
     return (
-      <div className="rounded-2xl border border-[#e9edef] bg-white p-10 text-center text-sm text-[#667781]">
+      <div className="flex min-h-0 flex-1 items-center justify-center rounded-2xl border border-[#e9edef] bg-white p-10 text-center text-sm text-[#667781]">
         No browser sessions recorded yet. Start a chat to inspect messages, token usage, and sentiment here.
       </div>
     );
   }
 
   return (
-    <div className="grid min-h-[620px] grid-cols-1 overflow-hidden rounded-2xl border border-[#d1d7db] bg-white shadow-sm lg:grid-cols-12">
+    <div className="grid h-full min-h-0 flex-1 grid-cols-1 overflow-hidden rounded-2xl border border-[#d1d7db] bg-white shadow-sm lg:grid-cols-12">
       {/* Column 1: Browser Sessions (Workspaces) */}
-      <div className="flex flex-col border-b border-[#e9edef] lg:col-span-3 lg:border-b-0 lg:border-r">
-        <div className="border-b border-[#e9edef] bg-[#f0f2f5] p-3">
+      <div
+        className={`min-h-0 flex-col border-[#e9edef] lg:col-span-3 lg:flex lg:border-r ${
+          mobilePane === "sessions" ? "flex h-full" : "hidden"
+        }`}
+      >
+        <div className="shrink-0 border-b border-[#e9edef] bg-[#f0f2f5] p-3">
           <div className="flex items-center justify-between text-xs font-semibold text-[#111b21]">
             <span className="inline-flex items-center gap-1.5">
               <Users className="h-3.5 w-3.5 text-[#008069]" />
@@ -158,7 +169,7 @@ export function SessionInspector({
           </div>
         </div>
 
-        <div className="max-h-72 flex-1 overflow-y-auto lg:max-h-[600px]">
+        <div className="min-h-0 flex-1 overflow-y-auto">
           {filteredSessions.map((s) => {
             const active = s.workspace_id === selectedWs;
             return (
@@ -167,9 +178,10 @@ export function SessionInspector({
                 onClick={() => {
                   setSelectedWs(s.workspace_id);
                   setSelectedChatId(s.chats[0]?.id || null);
+                  setMobilePane("chats");
                 }}
                 className={`cursor-pointer border-b border-[#f0f2f5] px-3 py-3 transition ${
-                  active ? "bg-[#e7f8f3] border-l-4 border-l-[#008069]" : "hover:bg-[#f8fafc]"
+                  active ? "border-l-4 border-l-[#008069] bg-[#e7f8f3]" : "hover:bg-[#f8fafc]"
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
@@ -213,19 +225,36 @@ export function SessionInspector({
       </div>
 
       {/* Column 2: Individual Chats inside Selected Browser Session */}
-      <div className="flex flex-col border-b border-[#e9edef] lg:col-span-3 lg:border-b-0 lg:border-r">
-        <div className="border-b border-[#e9edef] bg-[#f8fafc] px-3 py-3">
-          <div className="text-xs font-semibold text-[#111b21]">
-            {activeSession ? `${activeSession.label} Chats` : "Chats"}
-          </div>
-          {activeSession && (
-            <div className="mt-0.5 text-[10.5px] text-[#667781]">
-              Total: {formatCost(activeSession.total_cost_usd)} (₹{activeSession.total_cost_inr.toFixed(4)})
+      <div
+        className={`min-h-0 flex-col border-[#e9edef] lg:col-span-3 lg:flex lg:border-r ${
+          mobilePane === "chats" ? "flex h-full" : "hidden"
+        }`}
+      >
+        <div className="shrink-0 border-b border-[#e9edef] bg-[#f8fafc] px-3 py-3">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setMobilePane("sessions")}
+              className="inline-flex items-center rounded-full p-1 text-[#54656f] hover:bg-black/5 lg:hidden"
+              aria-label="Back to sessions"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </button>
+            <div className="min-w-0">
+              <div className="truncate text-xs font-semibold text-[#111b21]">
+                {activeSession ? `${activeSession.label} Chats` : "Chats"}
+              </div>
+              {activeSession && (
+                <div className="mt-0.5 text-[10.5px] text-[#667781]">
+                  Total: {formatCost(activeSession.total_cost_usd)} (₹
+                  {activeSession.total_cost_inr.toFixed(4)})
+                </div>
+              )}
             </div>
-          )}
+          </div>
         </div>
 
-        <div className="max-h-72 flex-1 overflow-y-auto lg:max-h-[600px]">
+        <div className="min-h-0 flex-1 overflow-y-auto">
           {!activeSession ? (
             <div className="p-4 text-xs text-[#667781]">Select a visitor session.</div>
           ) : (
@@ -234,9 +263,12 @@ export function SessionInspector({
               return (
                 <div
                   key={c.id}
-                  onClick={() => setSelectedChatId(c.id)}
+                  onClick={() => {
+                    setSelectedChatId(c.id);
+                    setMobilePane("detail");
+                  }}
                   className={`cursor-pointer border-b border-[#f0f2f5] px-3 py-3 transition ${
-                    selected ? "bg-[#f0f2f5] border-l-4 border-l-[#0284c7]" : "hover:bg-[#f8fafc]"
+                    selected ? "border-l-4 border-l-[#0284c7] bg-[#f0f2f5]" : "hover:bg-[#f8fafc]"
                   }`}
                 >
                   <div className="flex items-start justify-between gap-2">
@@ -285,18 +317,30 @@ export function SessionInspector({
         </div>
       </div>
 
-      {/* Column 3: Full Turn-by-Turn Message & Observability Inspector */}
-      <div className="flex flex-col lg:col-span-6">
-        <div className="border-b border-[#e9edef] bg-[#f0f2f5] px-4 py-3">
-          {detail ? (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="min-w-0">
+      {/* Column 3: Fixed-height Message & Observability Inspector (only inner area scrolls!) */}
+      <div
+        className={`min-h-0 flex-col lg:col-span-6 lg:flex ${
+          mobilePane === "detail" ? "flex h-full" : "hidden"
+        }`}
+      >
+        <div className="shrink-0 border-b border-[#e9edef] bg-[#f0f2f5] px-4 py-3">
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setMobilePane("chats")}
+              className="inline-flex items-center rounded-full p-1 text-[#54656f] hover:bg-black/5 lg:hidden"
+              aria-label="Back to chats"
+            >
+              <ArrowLeft className="h-4 w-4" />
+            </button>
+            {detail ? (
+              <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2">
                   <span className="truncate text-sm font-semibold text-[#111b21]">
                     {detail.conversation.title}
                   </span>
                   {detail.conversation.is_deleted && (
-                    <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
+                    <span className="shrink-0 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-semibold text-amber-800">
                       Cleared by user
                     </span>
                   )}
@@ -313,22 +357,22 @@ export function SessionInspector({
                   </span>
                 </div>
               </div>
-            </div>
-          ) : (
-            <div className="text-xs font-semibold text-[#54656f]">
-              Select a chat to inspect every message &amp; token trace
-            </div>
-          )}
+            ) : (
+              <div className="text-xs font-semibold text-[#54656f]">
+                Select a chat to inspect every message &amp; token trace
+              </div>
+            )}
+          </div>
         </div>
 
-        <div className="wa-chat-bg max-h-[600px] flex-1 overflow-y-auto p-4">
+        <div className="wa-chat-bg min-h-0 flex-1 overflow-y-auto p-3 sm:p-4">
           {loadingDetail ? (
-            <div className="flex h-48 items-center justify-center text-xs text-[#54656f]">
+            <div className="flex h-full items-center justify-center text-xs text-[#54656f]">
               <Loader2 className="mr-2 h-4 w-4 animate-spin text-[#008069]" />
               Loading full trace...
             </div>
           ) : !detail ? (
-            <div className="flex h-48 items-center justify-center text-xs text-[#54656f]">
+            <div className="flex h-full items-center justify-center text-xs text-[#54656f]">
               <MessageSquare className="mr-2 h-4 w-4" />
               Pick a chat from the middle column.
             </div>
@@ -342,7 +386,7 @@ export function SessionInspector({
                     Chat Usage Summary by Stage
                   </div>
                   <div className="overflow-x-auto">
-                    <table className="w-full text-left text-[10.5px]">
+                    <table className="w-full min-w-[420px] text-left text-[10.5px]">
                       <thead>
                         <tr className="border-b border-[#f0f2f5] text-[#667781]">
                           <th className="py-1 pr-2">Stage</th>
@@ -380,8 +424,8 @@ export function SessionInspector({
                     key={m.id}
                     className={`rounded-xl border p-3 shadow-sm ${
                       isUser
-                        ? "ml-6 border-[#bceeb3] bg-[#d9fdd3]"
-                        : "mr-2 border-[#e9edef] bg-white"
+                        ? "ml-4 border-[#bceeb3] bg-[#d9fdd3] sm:ml-8"
+                        : "mr-1 border-[#e9edef] bg-white sm:mr-4"
                     }`}
                   >
                     <div className="mb-1.5 flex flex-wrap items-center justify-between gap-2 text-[10px]">
@@ -439,7 +483,6 @@ export function SessionInspector({
 
                     {!isUser && (
                       <div className="mt-2.5 space-y-2 border-t border-[#f0f2f5] pt-2 text-[10.5px]">
-                        {/* Human vs AI sentiment comparison */}
                         <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2">
                           <div className="flex items-center gap-1.5 rounded-lg bg-emerald-50/70 px-2.5 py-1.5 text-emerald-900">
                             <UserCheck className="h-3.5 w-3.5 shrink-0 text-emerald-700" />
@@ -463,7 +506,6 @@ export function SessionInspector({
                           </div>
                         </div>
 
-                        {/* Sources + retrieval scores */}
                         {m.sources?.length > 0 && (
                           <div className="rounded-lg bg-[#f8fafc] px-2.5 py-1.5 text-[#3b4a54]">
                             <span className="font-semibold">Retrieved Sources: </span>
@@ -478,7 +520,6 @@ export function SessionInspector({
                           </div>
                         )}
 
-                        {/* Per-message stage breakdown */}
                         <div className="rounded-lg bg-[#f8fafc] px-2.5 py-1.5">
                           <div className="flex flex-wrap gap-x-3 font-medium text-[#111b21]">
                             <span>In: {m.tokens_in} tok</span>

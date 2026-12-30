@@ -84,9 +84,13 @@ export function DashboardView() {
   }
 
   return (
-    <div className="mx-auto max-w-[1440px] space-y-5 px-4 py-5 md:px-6">
+    <div
+      className={`mx-auto flex w-full max-w-[1440px] flex-col gap-4 px-4 py-4 md:px-6 ${
+        activeTab === "inspector" ? "h-[calc(100vh-3.5rem)] overflow-hidden" : ""
+      }`}
+    >
       {/* Header + 2-Tab Switcher */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-[#111b21]">
             Admin Analytics Dashboard
