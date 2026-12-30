@@ -155,10 +155,10 @@ SmartSchool 01/2025 - present
         f"top={scored[0]['title']} ({scored[0]['experience']}, {scored[0]['match_score']}%)",
     )
 
-    # 7. Token & cost calculation
+    # 7. Token & cost calculation (official Google Paid Tier rates)
     cost = calculate_cost_usd("gemini-3.1-flash-lite-preview", 1000, 500)
-    expected = (1000 * 0.10 + 500 * 0.40) / 1_000_000.0
-    check("Token cost math (gemini-3.1-flash-lite-preview)", abs(cost - expected) < 1e-9, f"got {cost}")
+    expected = (1000 * 0.25 + 500 * 1.50) / 1_000_000.0
+    check("Token cost math (gemini-3.1-flash-lite-preview official rates)", abs(cost - expected) < 1e-9, f"got {cost}")
     check("USD->INR conversion positive", usd_to_inr(cost) > 0)
 
     # 8. Categorizer

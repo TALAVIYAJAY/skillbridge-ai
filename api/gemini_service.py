@@ -104,10 +104,9 @@ def generate_text(
                     usage.get("promptTokenCount")
                     or estimate_tokens(system_instruction + "\n" + prompt)
                 )
-                tokens_out = int(
-                    usage.get("candidatesTokenCount")
-                    or estimate_tokens(text)
-                )
+                cand_out = int(usage.get("candidatesTokenCount") or 0)
+                thoughts_out = int(usage.get("thoughtsTokenCount") or 0)
+                tokens_out = (cand_out + thoughts_out) or estimate_tokens(text)
                 elapsed_ms = int((time.perf_counter() - start) * 1000)
                 return {
                     "ok": True,

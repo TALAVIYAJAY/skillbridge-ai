@@ -8,7 +8,17 @@ export function MessageText({ text }: { text: string }) {
   return (
     <div className="space-y-1 text-[13.5px] leading-[1.45] text-[#111b21]">
       {lines.map((line, i) => {
-        if (!line.trim()) return <div key={i} className="h-1" />;
+        const trimmed = line.trim();
+        if (!trimmed) return <div key={i} className="h-1" />;
+        const bulletMatch = trimmed.match(/^(\*|-|•)\s+(.+)$/);
+        if (bulletMatch) {
+          return (
+            <div key={i} className="flex items-start gap-2 pl-1 break-words">
+              <span className="mt-0.5 text-[#008069]">•</span>
+              <span className="min-w-0 flex-1">{renderInline(bulletMatch[2])}</span>
+            </div>
+          );
+        }
         return (
           <p key={i} className="break-words">
             {renderInline(line)}
