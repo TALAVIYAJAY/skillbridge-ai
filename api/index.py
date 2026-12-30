@@ -8,7 +8,11 @@ from fastapi import FastAPI, File, Form, Header, HTTPException, UploadFile
 from fastapi.middleware.cors import CORSMiddleware
 from pydantic import BaseModel, Field
 
-from api.analytics import get_dashboard_analytics
+from api.analytics import (
+    get_admin_conversation_detail,
+    get_admin_sessions,
+    get_dashboard_analytics,
+)
 from api.db import check_db_connection, execute, fetch_all, fetch_one
 from api.gemini_service import is_gemini_configured
 from api.mcp_client import ALLOWED_MCP_TOOLS, is_mcp_configured
@@ -692,3 +696,18 @@ def submit_feedback(
 @app.get("/api/py/analytics")
 def analytics() -> dict:
     return get_dashboard_analytics()
+
+
+@app.get("/api/py/analytics/sessions")
+def analytics_sessions() -> dict:
+    """Admin view: browser sessions grouped with all individual chats (active + cleared)."""
+    return get_admin_sessions()
+
+
+@app.get("/api/py/analytics/conversations/{conversation_id}")
+def analytics_conversation_detail(conversation_id: str) -> dict:
+    """Admin view: full turn-by-turn observability trace for any chat."""
+    detail = get_admin_conversation_detail(conversation_id)
+    if not detail:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+    return detail

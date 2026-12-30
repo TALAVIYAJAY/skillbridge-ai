@@ -125,11 +125,13 @@ def get_dashboard_analytics() -> dict[str, Any]:
         """
         SELECT
             c.id,
+            c.workspace_id,
             c.title,
             c.message_count,
             c.total_tokens_in,
             c.total_tokens_out,
             c.total_cost_usd,
+            c.is_deleted,
             c.updated_at,
             (SELECT f.rating FROM feedback_events f WHERE f.conversation_id = c.id ORDER BY f.created_at DESC LIMIT 1) AS latest_human_rating,
             (SELECT s.sentiment FROM sentiment_logs s WHERE s.conversation_id = c.id ORDER BY s.created_at DESC LIMIT 1) AS latest_ai_sentiment
@@ -144,12 +146,15 @@ def get_dashboard_analytics() -> dict[str, Any]:
         has_human = bool(r.get("latest_human_rating"))
         conversations_clean.append({
             "id": str(r["id"])[:8],
+            "full_id": str(r["id"]),
+            "workspace_short": str(r.get("workspace_id") or "")[:10],
             "title": r["title"][:48],
             "message_count": int(r["message_count"] or 0),
             "tokens_in": int(r["total_tokens_in"] or 0),
             "tokens_out": int(r["total_tokens_out"] or 0),
             "cost_usd": round(float(r["total_cost_usd"] or 0.0), 6),
             "cost_inr": usd_to_inr(float(r["total_cost_usd"] or 0.0)),
+            "is_deleted": bool(r.get("is_deleted", 0)),
             "feedback_source": "Human Provided" if has_human else ("AI Evaluated" if r.get("latest_ai_sentiment") else "None"),
             "sentiment": r["latest_human_rating"] if has_human else (r.get("latest_ai_sentiment") or "neutral"),
             "updated_at": r["updated_at"],
@@ -158,10 +163,13 @@ def get_dashboard_analytics() -> dict[str, Any]:
     total_cost_usd = float(totals.get("total_cost_usd") or 0.0)
     total_tokens_in = int(totals.get("total_tokens_in") or 0)
     total_tokens_out = int(totals.get("total_tokens_out") or 0)
+    ws_count_row = fetch_one("SELECT COUNT(DISTINCT workspace_id) AS cnt FROM conversations") or {}
+    total_sessions = int(ws_count_row.get("cnt") or 0)
 
     return {
         "privacy_mode": "aggregated_anonymized",
         "kpis": {
+            "total_sessions": total_sessions,
             "total_conversations": int(totals.get("total_conversations") or 0),
             "total_queries": int(assistant_counts.get("total_queries") or 0),
             "refused_count": int(assistant_counts.get("refused_count") or 0),
@@ -219,4 +227,206 @@ def get_dashboard_analytics() -> dict[str, Any]:
             for r in model_rows
         ],
         "conversations": conversations_clean,
+    }
+
+
+def get_admin_sessions() -> dict[str, Any]:
+    """Return every browser workspace grouped with all of its chats (active + soft-deleted)."""
+    rows = fetch_all(
+        """
+        SELECT
+            c.id,
+            c.workspace_id,
+            c.title,
+            c.message_count,
+            c.total_tokens_in,
+            c.total_tokens_out,
+            c.total_cost_usd,
+            c.is_deleted,
+            c.created_at,
+            c.updated_at,
+            (SELECT f.rating FROM feedback_events f WHERE f.conversation_id = c.id ORDER BY f.created_at DESC LIMIT 1) AS latest_human_rating,
+            (SELECT s.sentiment FROM sentiment_logs s WHERE s.conversation_id = c.id ORDER BY s.created_at DESC LIMIT 1) AS latest_ai_sentiment,
+            (SELECT COUNT(*) FROM resume_analyses ra WHERE ra.conversation_id = c.id) AS resume_count
+        FROM conversations c
+        ORDER BY c.updated_at DESC
+        LIMIT 200
+        """
+    )
+
+    sessions_map: dict[str, dict[str, Any]] = {}
+    for r in rows:
+        ws = str(r.get("workspace_id") or "default-demo")
+        if ws not in sessions_map:
+            sessions_map[ws] = {
+                "workspace_id": ws,
+                "label": "",
+                "short_id": ws[:10],
+                "active_chats": 0,
+                "cleared_chats": 0,
+                "total_chats": 0,
+                "total_messages": 0,
+                "total_tokens_in": 0,
+                "total_tokens_out": 0,
+                "total_cost_usd": 0.0,
+                "resume_count": 0,
+                "last_active_at": r["updated_at"],
+                "chats": [],
+            }
+        s = sessions_map[ws]
+        is_del = bool(r.get("is_deleted", 0))
+        cost = float(r.get("total_cost_usd") or 0.0)
+        tok_in = int(r.get("total_tokens_in") or 0)
+        tok_out = int(r.get("total_tokens_out") or 0)
+        rc = int(r.get("resume_count") or 0)
+        has_human = bool(r.get("latest_human_rating"))
+
+        s["total_chats"] += 1
+        if is_del:
+            s["cleared_chats"] += 1
+        else:
+            s["active_chats"] += 1
+        s["total_messages"] += int(r.get("message_count") or 0)
+        s["total_tokens_in"] += tok_in
+        s["total_tokens_out"] += tok_out
+        s["total_cost_usd"] += cost
+        s["resume_count"] += rc
+        if str(r["updated_at"]) > str(s["last_active_at"]):
+            s["last_active_at"] = r["updated_at"]
+
+        s["chats"].append({
+            "id": str(r["id"]),
+            "short_id": str(r["id"])[:8],
+            "title": r["title"],
+            "message_count": int(r.get("message_count") or 0),
+            "tokens_in": tok_in,
+            "tokens_out": tok_out,
+            "cost_usd": round(cost, 6),
+            "cost_inr": usd_to_inr(cost),
+            "is_deleted": is_del,
+            "has_resume": rc > 0,
+            "feedback_source": "Human Provided" if has_human else ("AI Evaluated" if r.get("latest_ai_sentiment") else "None"),
+            "sentiment": r["latest_human_rating"] if has_human else (r.get("latest_ai_sentiment") or "neutral"),
+            "created_at": r["created_at"],
+            "updated_at": r["updated_at"],
+        })
+
+    ordered = sorted(sessions_map.values(), key=lambda x: str(x["last_active_at"]), reverse=True)
+    for idx, s in enumerate(ordered, start=1):
+        s["label"] = f"Visitor #{idx}"
+        s["total_cost_usd"] = round(float(s["total_cost_usd"]), 6)
+        s["total_cost_inr"] = usd_to_inr(float(s["total_cost_usd"]))
+
+    return {"total_sessions": len(ordered), "sessions": ordered}
+
+
+def get_admin_conversation_detail(conversation_id: str) -> dict[str, Any] | None:
+    """Return full turn-by-turn admin trace for any chat (active or soft-deleted)."""
+    import json
+
+    conv = fetch_one("SELECT * FROM conversations WHERE id = ?", (conversation_id,))
+    if not conv:
+        return None
+
+    msgs = fetch_all(
+        "SELECT * FROM messages WHERE conversation_id = ? ORDER BY created_at ASC",
+        (conversation_id,),
+    )
+    usage_summary = fetch_all(
+        """
+        SELECT stage, model, SUM(tokens_in) AS tokens_in, SUM(tokens_out) AS tokens_out,
+               SUM(cost_usd) AS cost_usd, COUNT(*) AS calls, COALESCE(AVG(latency_ms), 0) AS avg_latency_ms
+        FROM usage_logs
+        WHERE conversation_id = ?
+        GROUP BY stage, model
+        ORDER BY cost_usd DESC
+        """,
+        (conversation_id,),
+    )
+
+    hydrated = []
+    for row in msgs:
+        mid = str(row["id"])
+        fb = fetch_one(
+            "SELECT rating, comment, created_at FROM feedback_events WHERE message_id = ? ORDER BY created_at DESC LIMIT 1",
+            (mid,),
+        )
+        sent = fetch_one(
+            "SELECT sentiment, confidence, reason, created_at FROM sentiment_logs WHERE message_id = ? ORDER BY created_at DESC LIMIT 1",
+            (mid,),
+        )
+        usage = fetch_all(
+            "SELECT stage, model, tokens_in, tokens_out, cost_usd, latency_ms FROM usage_logs WHERE message_id = ? ORDER BY id ASC",
+            (mid,),
+        )
+        hydrated.append({
+            "id": mid,
+            "role": row["role"],
+            "content": row["content"],
+            "category": row.get("category") or "",
+            "sources": json.loads(row.get("sources_json") or "[]"),
+            "jobs": json.loads(row.get("jobs_json") or "[]"),
+            "resume_summary": json.loads(row.get("resume_summary_json") or "{}"),
+            "grounded": bool(row.get("grounded", 1)),
+            "refused": bool(row.get("refused", 0)),
+            "tokens_in": int(row.get("tokens_in") or 0),
+            "tokens_out": int(row.get("tokens_out") or 0),
+            "cost_usd": round(float(row.get("cost_usd") or 0.0), 6),
+            "cost_inr": usd_to_inr(float(row.get("cost_usd") or 0.0)),
+            "latency_ms": int(row.get("latency_ms") or 0),
+            "created_at": row["created_at"],
+            "human_feedback": fb["rating"] if fb else None,
+            "ai_sentiment": (
+                {
+                    "sentiment": sent["sentiment"],
+                    "confidence": float(sent["confidence"]),
+                    "reason": sent["reason"],
+                }
+                if sent
+                else None
+            ),
+            "usage_breakdown": [
+                {
+                    "stage": u["stage"],
+                    "model": u["model"],
+                    "tokens_in": int(u["tokens_in"] or 0),
+                    "tokens_out": int(u["tokens_out"] or 0),
+                    "cost_usd": round(float(u["cost_usd"] or 0.0), 6),
+                    "cost_inr": usd_to_inr(float(u["cost_usd"] or 0.0)),
+                    "latency_ms": int(u["latency_ms"] or 0),
+                }
+                for u in usage
+            ],
+        })
+
+    cost = float(conv.get("total_cost_usd") or 0.0)
+    return {
+        "conversation": {
+            "id": str(conv["id"]),
+            "short_id": str(conv["id"])[:8],
+            "workspace_short": str(conv.get("workspace_id") or "")[:10],
+            "title": conv["title"],
+            "message_count": int(conv.get("message_count") or 0),
+            "total_tokens_in": int(conv.get("total_tokens_in") or 0),
+            "total_tokens_out": int(conv.get("total_tokens_out") or 0),
+            "total_cost_usd": round(cost, 6),
+            "total_cost_inr": usd_to_inr(cost),
+            "is_deleted": bool(conv.get("is_deleted", 0)),
+            "created_at": conv["created_at"],
+            "updated_at": conv["updated_at"],
+        },
+        "messages": hydrated,
+        "usage_by_stage": [
+            {
+                "stage": u["stage"],
+                "model": u["model"],
+                "calls": int(u["calls"]),
+                "tokens_in": int(u["tokens_in"] or 0),
+                "tokens_out": int(u["tokens_out"] or 0),
+                "cost_usd": round(float(u["cost_usd"] or 0.0), 6),
+                "cost_inr": usd_to_inr(float(u["cost_usd"] or 0.0)),
+                "avg_latency_ms": int(round(float(u["avg_latency_ms"] or 0))),
+            }
+            for u in usage_summary
+        ],
     }

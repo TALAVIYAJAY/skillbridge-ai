@@ -1,4 +1,6 @@
 import type {
+  AdminConversationDetail,
+  AdminSession,
   AnalyticsData,
   ChatMessage,
   ConversationSummary,
@@ -120,6 +122,25 @@ export async function submitFeedback(
 export async function fetchAnalytics(): Promise<AnalyticsData> {
   const res = await fetch("/api/py/analytics", { cache: "no-store" });
   if (!res.ok) throw new Error("Failed to load analytics");
+  return res.json();
+}
+
+export async function fetchAdminSessions(): Promise<{
+  total_sessions: number;
+  sessions: AdminSession[];
+}> {
+  const res = await fetch("/api/py/analytics/sessions", { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to load browser sessions");
+  return res.json();
+}
+
+export async function fetchAdminConversationDetail(
+  conversationId: string
+): Promise<AdminConversationDetail> {
+  const res = await fetch(`/api/py/analytics/conversations/${conversationId}`, {
+    cache: "no-store",
+  });
+  if (!res.ok) throw new Error("Failed to load conversation trace");
   return res.json();
 }
 

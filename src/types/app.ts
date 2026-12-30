@@ -92,6 +92,7 @@ export interface SentimentBucket {
 export interface AnalyticsData {
   privacy_mode: string;
   kpis: {
+    total_sessions?: number;
     total_conversations: number;
     total_queries: number;
     refused_count: number;
@@ -134,14 +135,79 @@ export interface AnalyticsData {
   }[];
   conversations: {
     id: string;
+    full_id?: string;
+    workspace_short?: string;
     title: string;
     message_count: number;
     tokens_in: number;
     tokens_out: number;
     cost_usd: number;
     cost_inr: number;
+    is_deleted?: boolean;
     feedback_source: string;
     sentiment: string;
     updated_at: string;
+  }[];
+}
+
+export interface AdminChatSummary {
+  id: string;
+  short_id: string;
+  title: string;
+  message_count: number;
+  tokens_in: number;
+  tokens_out: number;
+  cost_usd: number;
+  cost_inr: number;
+  is_deleted: boolean;
+  has_resume: boolean;
+  feedback_source: string;
+  sentiment: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AdminSession {
+  workspace_id: string;
+  label: string;
+  short_id: string;
+  active_chats: number;
+  cleared_chats: number;
+  total_chats: number;
+  total_messages: number;
+  total_tokens_in: number;
+  total_tokens_out: number;
+  total_cost_usd: number;
+  total_cost_inr: number;
+  resume_count: number;
+  last_active_at: string;
+  chats: AdminChatSummary[];
+}
+
+export interface AdminConversationDetail {
+  conversation: {
+    id: string;
+    short_id: string;
+    workspace_short: string;
+    title: string;
+    message_count: number;
+    total_tokens_in: number;
+    total_tokens_out: number;
+    total_cost_usd: number;
+    total_cost_inr: number;
+    is_deleted: boolean;
+    created_at: string;
+    updated_at: string;
+  };
+  messages: ChatMessage[];
+  usage_by_stage: {
+    stage: string;
+    model: string;
+    calls: number;
+    tokens_in: number;
+    tokens_out: number;
+    cost_usd: number;
+    cost_inr: number;
+    avg_latency_ms: number;
   }[];
 }
