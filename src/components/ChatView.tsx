@@ -285,8 +285,8 @@ export function ChatView() {
               Loading history...
             </div>
           ) : conversations.length === 0 ? (
-            <div className="p-5 text-center text-xs leading-relaxed text-[#667781]">
-              No chats yet in this private workspace. Ask a question or upload a resume to start!
+            <div className="p-5 text-center text-xs text-[#667781]">
+              No chats yet.
             </div>
           ) : (
             conversations.map((c) => {
@@ -327,10 +327,6 @@ export function ChatView() {
             })
           )}
         </div>
-
-        <div className="border-t border-[#e9edef] bg-[#f8fafc] px-3 py-2 text-[10px] leading-snug text-[#667781]">
-          Private workspace isolation. Resumes are parsed in memory and never saved as files.
-        </div>
       </aside>
 
       {/* Main Chat Pane */}
@@ -353,9 +349,7 @@ export function ChatView() {
               <div className="truncate text-sm font-semibold text-[#111b21]">
                 {activeSummary ? activeSummary.title : "Alumnx AI Assistant"}
               </div>
-              <div className="truncate text-[11px] text-[#54656f]">
-                Online • Hybrid RAG + Read-Only Jobs MCP
-              </div>
+              <div className="truncate text-[11px] text-[#54656f]">Online</div>
             </div>
           </div>
 
@@ -432,11 +426,10 @@ export function ChatView() {
                   <FileText className="h-5 w-5" />
                 </div>
                 <h2 className="text-base font-semibold text-[#111b21]">
-                  Ask Alumnx AI Labs Anything
+                  Alumnx AI Assistant
                 </h2>
-                <p className="mt-1 text-xs leading-relaxed text-[#54656f]">
-                  Simple, grounded answers from the Alumnx overview PDF with Hybrid
-                  RAG, token &amp; cost tracking, and PDF/DOCX resume-to-job matching.
+                <p className="mt-1 text-xs text-[#54656f]">
+                  Ask about programs, fees, and jobs — or upload a resume.
                 </p>
                 <div className="mt-4 flex flex-wrap justify-center gap-2">
                   {QUICK_PROMPTS.map((q) => (
@@ -637,9 +630,7 @@ export function ChatView() {
                 <div className="flex justify-start">
                   <div className="inline-flex items-center gap-2 rounded-xl rounded-tl-none border border-[#e9edef] bg-white px-4 py-2.5 text-xs text-[#54656f] shadow-sm">
                     <Loader2 className="h-3.5 w-3.5 animate-spin text-[#008069]" />
-                    {uploading
-                      ? "Parsing resume & ranking Alumnx MCP jobs..."
-                      : "Searching knowledge base..."}
+                    {uploading ? "Analyzing resume..." : "Thinking..."}
                   </div>
                 </div>
               )}
@@ -687,7 +678,7 @@ export function ChatView() {
                 handleSend();
               }
             }}
-            placeholder="Ask about Alumnx programs, fees, jobs, or attach a PDF/DOCX resume..."
+            placeholder="Ask a question or upload a resume..."
             className="h-10 flex-1 rounded-full border border-[#e9edef] bg-white px-4 text-[13.5px] text-[#111b21] outline-none placeholder:text-[#8696a0] focus:border-[#008069]"
             disabled={sending || uploading}
           />

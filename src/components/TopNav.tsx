@@ -2,7 +2,7 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { BarChart3, MessageCircle, ShieldCheck } from "lucide-react";
+import { BarChart3, MessageCircle } from "lucide-react";
 
 export function TopNav() {
   const pathname = usePathname();
@@ -14,10 +14,7 @@ export function TopNav() {
         <div className="flex h-8 w-8 items-center justify-center rounded-full bg-white/15 text-sm font-bold">
           S
         </div>
-        <div className="leading-tight">
-          <div className="text-sm font-semibold tracking-tight">SkillBridge AI</div>
-          <div className="text-[10px] text-emerald-100">Alumnx Assistant &amp; Jobs Matcher</div>
-        </div>
+        <div className="text-sm font-semibold tracking-tight">SkillBridge AI</div>
       </Link>
 
       <nav className="flex items-center gap-1.5">
@@ -43,13 +40,6 @@ export function TopNav() {
           <BarChart3 className="h-3.5 w-3.5" />
           Dashboard
         </Link>
-        <div
-          title="No login required. Each browser uses an isolated anonymous workspace."
-          className="ml-2 hidden items-center gap-1 rounded-full bg-white/10 px-2.5 py-1 text-[10px] font-medium text-emerald-50 sm:flex"
-        >
-          <ShieldCheck className="h-3 w-3" />
-          Private Workspace
-        </div>
       </nav>
     </header>
   );

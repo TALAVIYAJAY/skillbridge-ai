@@ -105,11 +105,8 @@ export function DashboardView() {
       <div className="flex shrink-0 flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-xl font-bold tracking-tight text-[#111b21]">
-            Admin Analytics Dashboard
+            Analytics Dashboard
           </h1>
-          <p className="mt-0.5 text-xs text-[#54656f]">
-            Demo Admin View — Anonymized browser sessions &amp; non-PII metrics. Human Provided feedback and AI Evaluated sentiment stay strictly separated.
-          </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
@@ -205,7 +202,7 @@ export function DashboardView() {
                 badge="HUMAN PROVIDED"
                 badgeClass="bg-emerald-100 text-emerald-800"
                 icon={<UserCheck className="h-4 w-4 text-emerald-700" />}
-                description="Explicit Happy / Neutral / Not happy clicks submitted directly by users."
+                description="Explicit ratings clicked by users."
                 total={data.feedback_human_provided.total}
                 distribution={data.feedback_human_provided.distribution}
               />
@@ -214,7 +211,7 @@ export function DashboardView() {
                 badge="AI EVALUATED"
                 badgeClass="bg-sky-100 text-sky-800"
                 icon={<Bot className="h-4 w-4 text-sky-700" />}
-                description="Automatically inferred sentiment for turns where the user did not submit explicit feedback."
+                description="Inferred when no human rating is given."
                 total={data.sentiment_ai_evaluated.total}
                 distribution={data.sentiment_ai_evaluated.distribution}
               />
@@ -226,9 +223,6 @@ export function DashboardView() {
                 <h2 className="text-sm font-semibold text-[#111b21]">
                   Question Categories
                 </h2>
-                <p className="mt-0.5 text-xs text-[#667781]">
-                  Distribution of user questions across Alumnx topics.
-                </p>
                 {data.question_categories.length === 0 ? (
                   <div className="py-12 text-center text-xs text-[#667781]">
                     No questions recorded yet.
@@ -259,11 +253,8 @@ export function DashboardView() {
 
               <div className="rounded-2xl border border-[#e9edef] bg-white p-5 shadow-sm">
                 <h2 className="text-sm font-semibold text-[#111b21]">
-                  Token &amp; Cost Breakdown by Stage
+                  Token &amp; Cost by Stage
                 </h2>
-                <p className="mt-0.5 text-xs text-[#667781]">
-                  Stage-wise LLM consumption (official Google paid-tier rates).
-                </p>
                 {data.usage_by_stage.length === 0 ? (
                   <div className="py-12 text-center text-xs text-[#667781]">
                     No LLM token usage recorded yet.
@@ -306,11 +297,8 @@ export function DashboardView() {
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-sm font-semibold text-[#111b21]">
-                    Conversation-Level Analytics (Click a Row to Inspect)
+                    Conversations
                   </h2>
-                  <p className="mt-0.5 text-xs text-[#667781]">
-                    Includes soft-deleted chats so billing &amp; usage history remain accurate.
-                  </p>
                 </div>
                 <button
                   type="button"

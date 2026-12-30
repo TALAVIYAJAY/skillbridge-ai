@@ -10,7 +10,6 @@ import {
   Loader2,
   MessageSquare,
   Search,
-  ShieldAlert,
   UserCheck,
   Users,
 } from "lucide-react";
@@ -579,11 +578,6 @@ export function SessionInspector({
                   </div>
                 );
               })}
-
-              <div className="flex items-center gap-1.5 rounded-lg bg-white/80 px-3 py-2 text-[10px] text-[#667781]">
-                <ShieldAlert className="h-3.5 w-3.5 text-[#008069]" />
-                Raw uploaded resume files, emails, and phone numbers are never stored or displayed in this inspector.
-              </div>
             </div>
           )}
         </div>
