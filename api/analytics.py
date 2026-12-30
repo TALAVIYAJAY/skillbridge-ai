@@ -134,7 +134,9 @@ def get_dashboard_analytics() -> dict[str, Any]:
             c.is_deleted,
             c.updated_at,
             (SELECT f.rating FROM feedback_events f WHERE f.conversation_id = c.id ORDER BY f.created_at DESC LIMIT 1) AS latest_human_rating,
-            (SELECT s.sentiment FROM sentiment_logs s WHERE s.conversation_id = c.id ORDER BY s.created_at DESC LIMIT 1) AS latest_ai_sentiment
+            (SELECT s.sentiment FROM sentiment_logs s WHERE s.conversation_id = c.id ORDER BY s.created_at DESC LIMIT 1) AS latest_ai_sentiment,
+            (SELECT COUNT(DISTINCT f.message_id) FROM feedback_events f WHERE f.conversation_id = c.id AND f.source = 'human_provided') AS human_rated_count,
+            (SELECT COUNT(DISTINCT s.message_id) FROM sentiment_logs s WHERE s.conversation_id = c.id AND s.source = 'ai_evaluated' AND s.message_id NOT IN (SELECT DISTINCT f2.message_id FROM feedback_events f2 WHERE f2.conversation_id = c.id)) AS ai_only_count
         FROM conversations c
         ORDER BY c.updated_at DESC
         LIMIT 30
@@ -143,7 +145,17 @@ def get_dashboard_analytics() -> dict[str, Any]:
 
     conversations_clean = []
     for r in conv_rows:
-        has_human = bool(r.get("latest_human_rating"))
+        h_cnt = int(r.get("human_rated_count") or 0)
+        a_cnt = int(r.get("ai_only_count") or 0)
+        if h_cnt > 0 and a_cnt > 0:
+            fb_source = f"Mixed ({h_cnt} Human · {a_cnt} AI)"
+        elif h_cnt > 0:
+            fb_source = "Human Provided"
+        elif a_cnt > 0:
+            fb_source = "AI Evaluated"
+        else:
+            fb_source = "None"
+        has_human = h_cnt > 0
         conversations_clean.append({
             "id": str(r["id"])[:8],
             "full_id": str(r["id"]),
@@ -155,7 +167,9 @@ def get_dashboard_analytics() -> dict[str, Any]:
             "cost_usd": round(float(r["total_cost_usd"] or 0.0), 6),
             "cost_inr": usd_to_inr(float(r["total_cost_usd"] or 0.0)),
             "is_deleted": bool(r.get("is_deleted", 0)),
-            "feedback_source": "Human Provided" if has_human else ("AI Evaluated" if r.get("latest_ai_sentiment") else "None"),
+            "human_count": h_cnt,
+            "ai_count": a_cnt,
+            "feedback_source": fb_source,
             "sentiment": r["latest_human_rating"] if has_human else (r.get("latest_ai_sentiment") or "neutral"),
             "updated_at": r["updated_at"],
         })
@@ -247,6 +261,8 @@ def get_admin_sessions() -> dict[str, Any]:
             c.updated_at,
             (SELECT f.rating FROM feedback_events f WHERE f.conversation_id = c.id ORDER BY f.created_at DESC LIMIT 1) AS latest_human_rating,
             (SELECT s.sentiment FROM sentiment_logs s WHERE s.conversation_id = c.id ORDER BY s.created_at DESC LIMIT 1) AS latest_ai_sentiment,
+            (SELECT COUNT(DISTINCT f.message_id) FROM feedback_events f WHERE f.conversation_id = c.id AND f.source = 'human_provided') AS human_rated_count,
+            (SELECT COUNT(DISTINCT s.message_id) FROM sentiment_logs s WHERE s.conversation_id = c.id AND s.source = 'ai_evaluated' AND s.message_id NOT IN (SELECT DISTINCT f2.message_id FROM feedback_events f2 WHERE f2.conversation_id = c.id)) AS ai_only_count,
             (SELECT COUNT(*) FROM resume_analyses ra WHERE ra.conversation_id = c.id) AS resume_count
         FROM conversations c
         ORDER BY c.updated_at DESC
@@ -279,7 +295,17 @@ def get_admin_sessions() -> dict[str, Any]:
         tok_in = int(r.get("total_tokens_in") or 0)
         tok_out = int(r.get("total_tokens_out") or 0)
         rc = int(r.get("resume_count") or 0)
-        has_human = bool(r.get("latest_human_rating"))
+        h_cnt = int(r.get("human_rated_count") or 0)
+        a_cnt = int(r.get("ai_only_count") or 0)
+        if h_cnt > 0 and a_cnt > 0:
+            fb_source = f"Mixed ({h_cnt} Human · {a_cnt} AI)"
+        elif h_cnt > 0:
+            fb_source = "Human Provided"
+        elif a_cnt > 0:
+            fb_source = "AI Evaluated"
+        else:
+            fb_source = "None"
+        has_human = h_cnt > 0
 
         s["total_chats"] += 1
         if is_del:
@@ -305,7 +331,9 @@ def get_admin_sessions() -> dict[str, Any]:
             "cost_inr": usd_to_inr(cost),
             "is_deleted": is_del,
             "has_resume": rc > 0,
-            "feedback_source": "Human Provided" if has_human else ("AI Evaluated" if r.get("latest_ai_sentiment") else "None"),
+            "human_count": h_cnt,
+            "ai_count": a_cnt,
+            "feedback_source": fb_source,
             "sentiment": r["latest_human_rating"] if has_human else (r.get("latest_ai_sentiment") or "neutral"),
             "created_at": r["created_at"],
             "updated_at": r["updated_at"],

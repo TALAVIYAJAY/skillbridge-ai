@@ -295,6 +295,8 @@ export function SessionInspector({
                           ? "bg-emerald-100 text-emerald-800"
                           : c.feedback_source === "AI Evaluated"
                           ? "bg-sky-100 text-sky-800"
+                          : c.feedback_source.startsWith("Mixed")
+                          ? "bg-violet-100 text-violet-800"
                           : "bg-slate-100 text-slate-600"
                       }`}
                     >
@@ -302,7 +304,7 @@ export function SessionInspector({
                         ? `Human: ${c.sentiment.replace("_", " ")}`
                         : c.feedback_source === "AI Evaluated"
                         ? `AI: ${c.sentiment.replace("_", " ")}`
-                        : "No rating"}
+                        : c.feedback_source}
                     </span>
                     {c.is_deleted && (
                       <span className="rounded-full bg-amber-50 px-1.5 py-0.5 text-[9.5px] font-medium text-amber-800 ring-1 ring-amber-200">
