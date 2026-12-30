@@ -210,4 +210,16 @@ export interface AdminConversationDetail {
     cost_inr: number;
     avg_latency_ms: number;
   }[];
+  summaries?: {
+    start_msg_index: number;
+    end_msg_index: number;
+    summary_text: string;
+    model: string;
+    tokens_in: number;
+    tokens_out: number;
+    cost_usd: number;
+    cost_inr: number;
+    latency_ms: number;
+    created_at: string;
+  }[];
 }

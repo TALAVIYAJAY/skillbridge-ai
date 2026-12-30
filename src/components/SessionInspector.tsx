@@ -418,6 +418,33 @@ export function SessionInspector({
                 </div>
               )}
 
+              {/* Option B: Rolling 10-Message Memory Summaries */}
+              {detail.summaries && detail.summaries.length > 0 && (
+                <div className="rounded-xl border border-blue-100 bg-blue-50/60 p-3 shadow-sm">
+                  <div className="mb-1.5 text-[11px] font-semibold text-blue-900">
+                    Rolling Memory Checkpoints (Every 10 Messages)
+                  </div>
+                  <div className="space-y-2">
+                    {detail.summaries.map((s, idx) => (
+                      <div
+                        key={idx}
+                        className="rounded-lg border border-blue-100 bg-white p-2.5 text-[10.5px] text-[#3b4a54]"
+                      >
+                        <div className="mb-1 flex flex-wrap items-center justify-between gap-2 text-[10px]">
+                          <span className="font-semibold text-blue-800">
+                            Messages {s.start_msg_index}–{s.end_msg_index}
+                          </span>
+                          <span className="text-[#667781]">
+                            {s.model} · {s.tokens_in}/{s.tokens_out} tok · {formatCost(s.cost_usd)}
+                          </span>
+                        </div>
+                        <MessageText text={s.summary_text} />
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
               {/* Every message inside the chat with full metadata */}
               {detail.messages.map((m) => {
                 const isUser = m.role === "user";

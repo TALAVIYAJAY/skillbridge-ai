@@ -14,7 +14,11 @@ from api.analytics import (
     get_dashboard_analytics,
 )
 from api.db import check_db_connection, execute, fetch_all, fetch_one
-from api.gemini_service import is_gemini_configured
+from api.gemini_service import (
+    is_alumnx_proxy_configured,
+    is_gemini_configured,
+    is_google_backup_configured,
+)
 from api.mcp_client import ALLOWED_MCP_TOOLS, is_mcp_configured
 from api.pricing import DEFAULT_CHAT_MODEL, DEFAULT_EMBED_MODEL, usd_to_inr
 from api.rag import (
@@ -28,6 +32,7 @@ from api.rag import (
     load_kb_embeddings,
     resolve_followup_query,
     retrieve_kb_chunks,
+    summarize_history_chunk,
 )
 from api.resume_service import (
     extract_resume_profile,
@@ -220,6 +225,8 @@ def health() -> dict:
             "primary_model": DEFAULT_CHAT_MODEL,
             "embed_model": DEFAULT_EMBED_MODEL,
             "gemini_configured": is_gemini_configured(),
+            "alumnx_proxy_configured": is_alumnx_proxy_configured(),
+            "google_backup_configured": is_google_backup_configured(),
         },
         "mcp": {
             "configured": is_mcp_configured(),
@@ -354,11 +361,17 @@ def chat(
         raise HTTPException(status_code=400, detail="Message cannot be empty")
 
     conv_id = _ensure_conversation(ws, body.conversation_id, user_text)
-    history_rows = fetch_all(
-        "SELECT role, content FROM messages WHERE conversation_id = ? AND workspace_id = ? ORDER BY created_at DESC LIMIT 8",
+    all_history_rows = fetch_all(
+        "SELECT role, content FROM messages WHERE conversation_id = ? AND workspace_id = ? ORDER BY created_at ASC",
         (conv_id, ws),
     )
-    history = list(reversed(history_rows))
+    latest_sum_row = fetch_one(
+        "SELECT end_msg_index, summary_text FROM conversation_summaries WHERE conversation_id = ? AND workspace_id = ? ORDER BY end_msg_index DESC LIMIT 1",
+        (conv_id, ws),
+    )
+    last_summarized_idx = int(latest_sum_row["end_msg_index"]) if latest_sum_row else 0
+    rolling_summary = str(latest_sum_row["summary_text"]) if latest_sum_row else ""
+    history = all_history_rows[last_summarized_idx:][-8:]
 
     retrieval_query = resolve_followup_query(user_text, history)
     category = categorize_question(retrieval_query, is_resume=False)
@@ -427,7 +440,7 @@ def chat(
             grounded = False
             refused = True
         else:
-            gen = answer_from_kb(user_text, history, rag["chunks"])
+            gen = answer_from_kb(user_text, history, rag["chunks"], rolling_summary=rolling_summary)
             reply_text = gen["text"]
             refused = bool(gen.get("refused", False))
             grounded = not refused
@@ -510,6 +523,49 @@ def chat(
     )
 
     _update_conversation_totals(conv_id, total_in, total_out, total_cost, messages_added=2)
+
+    # Option B: Progressive Rolling Summary every 10 messages (msg 10, 20, 30...)
+    new_total_msgs = len(all_history_rows) + 2
+    if new_total_msgs >= last_summarized_idx + 10 and new_total_msgs % 10 == 0:
+        chunk_msgs = all_history_rows[last_summarized_idx:] + [
+            {"role": "user", "content": user_text},
+            {"role": "assistant", "content": reply_text},
+        ]
+        s_res = summarize_history_chunk(rolling_summary, chunk_msgs)
+        execute(
+            """
+            INSERT INTO conversation_summaries (
+                conversation_id, workspace_id, start_msg_index, end_msg_index,
+                summary_text, model, tokens_in, tokens_out, cost_usd, latency_ms, created_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            (
+                conv_id,
+                ws,
+                last_summarized_idx + 1,
+                new_total_msgs,
+                s_res["summary"],
+                s_res["model"],
+                s_res["tokens_in"],
+                s_res["tokens_out"],
+                s_res["cost_usd"],
+                s_res["latency_ms"],
+                _now_iso(),
+            ),
+        )
+        if s_res["tokens_in"] or s_res["tokens_out"]:
+            _log_usage(
+                conv_id, asst_msg_id, ws,
+                stage="history_summary",
+                model=s_res["model"],
+                tokens_in=s_res["tokens_in"],
+                tokens_out=s_res["tokens_out"],
+                cost_usd=s_res["cost_usd"],
+                latency_ms=s_res["latency_ms"],
+            )
+            _update_conversation_totals(
+                conv_id, s_res["tokens_in"], s_res["tokens_out"], s_res["cost_usd"], messages_added=0
+            )
 
     asst_row = fetch_one("SELECT * FROM messages WHERE id = ?", (asst_msg_id,))
     user_row = fetch_one("SELECT * FROM messages WHERE id = ?", (user_msg_id,))

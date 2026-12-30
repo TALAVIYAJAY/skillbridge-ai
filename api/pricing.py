@@ -1,23 +1,30 @@
 """Model pricing table (per 1M tokens) and cost calculators.
 
-Prices are approximate public API rates used for transparent cost tracking.
+Official Google AI Studio Paid Tier rates (USD per 1M tokens).
+Output rate includes thinking/reasoning tokens (`thoughtsTokenCount`).
 """
 
 from typing import Tuple
 
 USD_TO_INR = 84.0
 
-# Official Google AI Studio Paid Tier rates in USD per 1,000,000 tokens: (input_per_1m, output_per_1m)
-# Output rate includes thinking/reasoning tokens (`thoughtsTokenCount`).
 MODEL_PRICING_USD_PER_1M: dict[str, Tuple[float, float]] = {
+    "gemini-3.1-flash-lite": (0.25, 1.50),
     "gemini-3.1-flash-lite-preview": (0.25, 1.50),
+    "gemini-3.5-flash-lite": (0.25, 1.50),
     "gemini-2.5-flash": (0.30, 2.50),
     "gemini-embedding-001": (0.15, 0.00),
     "deterministic-fallback": (0.00, 0.00),
 }
 
-DEFAULT_CHAT_MODEL = "gemini-3.1-flash-lite-preview"
-BACKUP_CHAT_MODEL = "gemini-2.5-flash"
+# Primary (Alumnx FDE Talent Hunt credit proxy)
+ALUMNX_CHAT_MODELS = ["gemini-3.1-flash-lite", "gemini-3.5-flash-lite"]
+
+# Backup (direct Google AI Studio key)
+GOOGLE_CHAT_MODELS = ["gemini-3.1-flash-lite-preview", "gemini-2.5-flash"]
+
+DEFAULT_CHAT_MODEL = "gemini-3.1-flash-lite"
+BACKUP_CHAT_MODEL = "gemini-3.5-flash-lite"
 DEFAULT_EMBED_MODEL = "gemini-embedding-001"
 DEFAULT_EMBED_DIMS = 256
 

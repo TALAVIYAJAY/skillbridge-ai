@@ -293,6 +293,7 @@ def answer_from_kb(
     query: str,
     history: list[dict[str, str]],
     chunks: list[dict[str, Any]],
+    rolling_summary: str = "",
 ) -> dict[str, Any]:
     """Generate a short, natural, strictly KB-grounded WhatsApp answer via Gemini REST."""
     if not chunks:
@@ -327,7 +328,9 @@ def answer_from_kb(
         "Write in clean, short, friendly plain English (2-4 concise sentences or brief bullet points). "
         "Do NOT dump raw PDF headers or repeat 'Sources:' inside the message body — citations are shown separately in the UI."
     )
+    summary_block = f"Earlier conversation summary:\n{rolling_summary.strip()}\n\n" if (rolling_summary or "").strip() else ""
     prompt = (
+        f"{summary_block}"
         f"Recent conversation:\n{history_text}\n\n"
         f"Knowledge Base excerpts:\n{context_text}\n\n"
         f"User question: {query}\n\n"
@@ -404,6 +407,59 @@ def evaluate_sentiment_ai(user_message: str, assistant_reply: str) -> dict[str, 
         "sentiment": s,
         "confidence": conf,
         "reason": reason,
+        "model": "deterministic-fallback",
+        "tokens_in": 0,
+        "tokens_out": 0,
+        "cost_usd": 0.0,
+        "latency_ms": 0,
+    }
+
+
+def summarize_history_chunk(
+    previous_summary: str,
+    recent_messages: list[dict[str, str]],
+) -> dict[str, Any]:
+    """Create/update a compact progressive rolling summary every 10 messages."""
+    lines = []
+    for m in recent_messages:
+        who = "User" if m.get("role") == "user" else "Assistant"
+        lines.append(f"{who}: {(m.get('content') or '')[:280]}")
+    transcript = "\n".join(lines)
+
+    prev_block = f"Previous summary:\n{previous_summary.strip()}\n\n" if (previous_summary or "").strip() else ""
+    prompt = (
+        f"{prev_block}"
+        f"New messages to fold in:\n{transcript}\n\n"
+        "Write an updated compact summary (3-5 short bullet points, under 120 words) capturing key facts, "
+        "user preferences, topics asked, and answers given. No markdown headers."
+    )
+    res = generate_text(
+        prompt=prompt,
+        system_instruction="You compress chat history into concise, factual memory bullets for future turns.",
+        temperature=0.1,
+        max_output_tokens=200,
+    )
+    if res["ok"] and res["text"]:
+        return {
+            "summary": res["text"].strip()[:1000],
+            "model": res["model"],
+            "tokens_in": res["tokens_in"],
+            "tokens_out": res["tokens_out"],
+            "cost_usd": res["cost_usd"],
+            "latency_ms": res["latency_ms"],
+        }
+
+    # Safe deterministic fallback
+    user_topics = [
+        (m.get("content") or "")[:60].strip()
+        for m in recent_messages
+        if m.get("role") == "user"
+    ][:4]
+    fallback = "Topics discussed: " + "; ".join(user_topics)
+    if previous_summary:
+        fallback = f"{previous_summary[:300]} | {fallback}"
+    return {
+        "summary": fallback[:800],
         "model": "deterministic-fallback",
         "tokens_in": 0,
         "tokens_out": 0,

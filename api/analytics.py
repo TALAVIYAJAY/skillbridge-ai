@@ -371,6 +371,16 @@ def get_admin_conversation_detail(conversation_id: str) -> dict[str, Any] | None
         """,
         (conversation_id,),
     )
+    summaries = fetch_all(
+        """
+        SELECT start_msg_index, end_msg_index, summary_text, model,
+               tokens_in, tokens_out, cost_usd, latency_ms, created_at
+        FROM conversation_summaries
+        WHERE conversation_id = ?
+        ORDER BY end_msg_index ASC
+        """,
+        (conversation_id,),
+    )
 
     hydrated = []
     for row in msgs:
@@ -456,5 +466,20 @@ def get_admin_conversation_detail(conversation_id: str) -> dict[str, Any] | None
                 "avg_latency_ms": int(round(float(u["avg_latency_ms"] or 0))),
             }
             for u in usage_summary
+        ],
+        "summaries": [
+            {
+                "start_msg_index": int(s["start_msg_index"]),
+                "end_msg_index": int(s["end_msg_index"]),
+                "summary_text": s["summary_text"],
+                "model": s["model"],
+                "tokens_in": int(s["tokens_in"] or 0),
+                "tokens_out": int(s["tokens_out"] or 0),
+                "cost_usd": round(float(s["cost_usd"] or 0.0), 6),
+                "cost_inr": usd_to_inr(float(s["cost_usd"] or 0.0)),
+                "latency_ms": int(s["latency_ms"] or 0),
+                "created_at": s["created_at"],
+            }
+            for s in summaries
         ],
     }

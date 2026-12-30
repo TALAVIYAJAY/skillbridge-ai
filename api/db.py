@@ -132,11 +132,28 @@ def _init_schema_statements() -> list[str]:
             created_at TEXT NOT NULL
         )
         """,
+        f"""
+        CREATE TABLE IF NOT EXISTS conversation_summaries (
+            id {pk_auto},
+            conversation_id TEXT NOT NULL,
+            workspace_id TEXT NOT NULL,
+            start_msg_index INTEGER NOT NULL,
+            end_msg_index INTEGER NOT NULL,
+            summary_text TEXT NOT NULL,
+            model TEXT NOT NULL,
+            tokens_in INTEGER NOT NULL DEFAULT 0,
+            tokens_out INTEGER NOT NULL DEFAULT 0,
+            cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
+            latency_ms INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        )
+        """,
         "CREATE INDEX IF NOT EXISTS idx_conv_ws ON conversations(workspace_id)",
         "CREATE INDEX IF NOT EXISTS idx_msg_conv ON messages(conversation_id)",
         "CREATE INDEX IF NOT EXISTS idx_usage_conv ON usage_logs(conversation_id)",
         "CREATE INDEX IF NOT EXISTS idx_fb_msg ON feedback_events(message_id)",
         "CREATE INDEX IF NOT EXISTS idx_sent_msg ON sentiment_logs(message_id)",
+        "CREATE INDEX IF NOT EXISTS idx_sum_conv ON conversation_summaries(conversation_id)",
     ]
 
 
