@@ -101,6 +101,7 @@ export function ChatView() {
   const [input, setInput] = useState("");
   const [loadingList, setLoadingList] = useState(true);
   const [loadingChat, setLoadingChat] = useState(false);
+  const [restoringCheck, setRestoringCheck] = useState(true);
   const [sending, setSending] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
@@ -129,27 +130,30 @@ export function ChatView() {
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    refreshConversations(undefined, true);
+    const savedId = getSavedActiveChatId();
+    if (savedId) {
+      // Restore saved chat immediately in parallel with sidebar list (no New Chat flash!)
+      setLoadingChat(true);
+      setRestoringCheck(false);
+      void refreshConversations();
+      void openConversation(savedId).then((ok) => {
+        if (!ok) saveActiveChatId(null);
+      });
+    } else {
+      setRestoringCheck(false);
+      void refreshConversations();
+    }
   }, []);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, sending, uploading]);
 
-  async function refreshConversations(selectId?: string | null, restoreOnMount = false) {
+  async function refreshConversations(selectId?: string | null) {
     try {
       setLoadingList(true);
       const list = await listConversations();
       setConversations(list);
-      if (restoreOnMount) {
-        const savedId = getSavedActiveChatId();
-        if (savedId && list.some((c) => c.id === savedId)) {
-          await openConversation(savedId);
-        } else if (savedId) {
-          saveActiveChatId(null);
-        }
-        return;
-      }
       if (selectId) {
         setActiveSummary(list.find((c) => c.id === selectId) || null);
       } else if (activeId) {
@@ -162,7 +166,7 @@ export function ChatView() {
     }
   }
 
-  async function openConversation(id: string) {
+  async function openConversation(id: string): Promise<boolean> {
     setSidebarOpen(false);
     setChatMenuOpen(false);
     setError("");
@@ -173,8 +177,13 @@ export function ChatView() {
       const data = await getConversation(id);
       setActiveSummary(data.conversation);
       setMessages(data.messages || []);
+      return true;
     } catch (err) {
+      setActiveId(null);
+      setActiveSummary(null);
+      setMessages([]);
       setError(err instanceof Error ? err.message : "Could not load chat.");
+      return false;
     } finally {
       setLoadingChat(false);
     }
@@ -534,7 +543,7 @@ export function ChatView() {
 
         {/* Messages Canvas */}
         <div className="wa-chat-bg flex-1 overflow-y-auto px-4 py-4 md:px-10">
-          {loadingChat ? (
+          {restoringCheck || loadingChat ? (
             <div className="flex h-full items-center justify-center text-sm text-[#54656f]">
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
               Loading messages...
