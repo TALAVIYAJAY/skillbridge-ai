@@ -181,14 +181,15 @@ def ensure_schema() -> None:
         cur = conn.cursor()
         for stmt in _init_schema_statements():
             cur.execute(stmt)
-        # Safe additive migration for existing DBs (Neon Postgres & SQLite)
+        # Commit all CREATE TABLE / CREATE INDEX statements BEFORE optional ALTER TABLE
+        # so a DuplicateColumn rollback on Postgres can never undo new tables!
+        conn.commit()
         try:
             cur.execute("ALTER TABLE conversations ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0")
             conn.commit()
         except Exception:
             if get_db_engine() == "postgres":
                 conn.rollback()
-        conn.commit()
         _SCHEMA_INITIALIZED = True
     finally:
         conn.close()
