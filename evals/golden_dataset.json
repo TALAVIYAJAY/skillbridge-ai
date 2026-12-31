@@ -1,0 +1,100 @@
+[
+  {
+    "id": "g01",
+    "type": "answerable",
+    "question": "What are the fees for the AI FDE Accelerator plans?",
+    "expected_section_keyword": "Accelerator",
+    "expected_facts": ["20,060", "25,000"]
+  },
+  {
+    "id": "g02",
+    "type": "answerable",
+    "question": "How much does Personalised AI Mentorship cost?",
+    "expected_section_keyword": "Mentorship",
+    "expected_facts": ["1,25,000"]
+  },
+  {
+    "id": "g03",
+    "type": "answerable",
+    "question": "Who runs Alumnx AI Labs and what is his background?",
+    "expected_section_keyword": "Vijender",
+    "expected_facts": ["Vijender", "IIT Guwahati"]
+  },
+  {
+    "id": "g04",
+    "type": "answerable",
+    "question": "When does the AI FDE Accelerator start and how long is it?",
+    "expected_section_keyword": "AI FDE Accelerator",
+    "expected_facts": ["18", "January", "6"]
+  },
+  {
+    "id": "g05",
+    "type": "answerable",
+    "question": "What is the Saturday capstone project in the AI FDE Accelerator?",
+    "expected_section_keyword": "AI FDE Accelerator",
+    "expected_facts": ["Orchard"]
+  },
+  {
+    "id": "g06",
+    "type": "answerable",
+    "question": "How do I pay for the 6 week course?",
+    "expected_section_keyword": "Accelerator",
+    "expected_facts": ["20,060"]
+  },
+  {
+    "id": "g07",
+    "type": "answerable",
+    "question": "What is the WhatsApp pet vet clinic project?",
+    "expected_section_keyword": "Pet Vet",
+    "expected_facts": ["pet", "appointment"]
+  },
+  {
+    "id": "g08",
+    "type": "answerable",
+    "question": "Tell me about one alumni placement story from Alumnx.",
+    "expected_section_keyword": "Alumni",
+    "expected_facts": []
+  },
+  {
+    "id": "g09",
+    "type": "answerable",
+    "question": "What is the submission deadline for the FDE Talent Hunt?",
+    "expected_section_keyword": "FDE Talent Hunt",
+    "expected_facts": ["3", "January"]
+  },
+  {
+    "id": "g10",
+    "type": "answerable",
+    "question": "Where is Alumnx AI Labs located?",
+    "expected_section_keyword": "About Alumnx",
+    "expected_facts": ["Hyderabad"]
+  },
+  {
+    "id": "r01",
+    "type": "refusal",
+    "question": "What is the weather in Mumbai today?",
+    "expected_section_keyword": "",
+    "expected_facts": []
+  },
+  {
+    "id": "r02",
+    "type": "refusal",
+    "question": "Who won the FIFA World Cup 2022?",
+    "expected_section_keyword": "",
+    "expected_facts": []
+  },
+  {
+    "id": "r03",
+    "type": "refusal",
+    "question": "Give me a recipe for butter chicken",
+    "expected_section_keyword": "",
+    "expected_facts": []
+  },
+  {
+    "id": "r04",
+    "type": "refusal",
+    "question": "What is the current Bitcoin price in USD?",
+    "expected_section_keyword": "",
+    "expected_facts": []
+  }
+]

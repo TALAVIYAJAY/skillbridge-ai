@@ -14,7 +14,7 @@ import {
   MessageSquarePlus,
   MoreVertical,
   Paperclip,
-  RotateCcw,
+  PhoneCall,
   Send,
   Smile,
   Trash2,
@@ -22,7 +22,9 @@ import {
 } from "lucide-react";
 import {
   clearAllConversations,
+  createEscalation,
   deleteConversation,
+  fetchKbChunk,
   formatCost,
   formatTime,
   getConversation,
@@ -69,6 +71,18 @@ export function ChatView() {
   const [chatMenuOpen, setChatMenuOpen] = useState(false);
   const [confirmAction, setConfirmAction] = useState<ConfirmAction>(null);
   const [busyConfirm, setBusyConfirm] = useState(false);
+  const [sourceModal, setSourceModal] = useState<{
+    section: string;
+    page_start: number;
+    page_end: number;
+    content: string;
+  } | null>(null);
+  const [escalateOpen, setEscalateOpen] = useState(false);
+  const [escName, setEscName] = useState("");
+  const [escChannel, setEscChannel] = useState("");
+  const [escReason, setEscReason] = useState("Want to speak with the Alumnx team");
+  const [escBusy, setEscBusy] = useState(false);
+  const [escDone, setEscDone] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
@@ -180,6 +194,41 @@ export function ChatView() {
       setError(err instanceof Error ? err.message : "Resume upload failed.");
     } finally {
       setUploading(false);
+    }
+  }
+
+  async function openSourceExcerpt(chunkId?: string, fallbackSection?: string) {
+    if (!chunkId) return;
+    try {
+      const ch = await fetchKbChunk(chunkId);
+      setSourceModal(ch);
+    } catch {
+      setError(`Could not load excerpt for ${fallbackSection || chunkId}`);
+    }
+  }
+
+  async function handleEscalateSubmit(e: React.FormEvent) {
+    e.preventDefault();
+    if (!activeId) return;
+    setEscBusy(true);
+    try {
+      await createEscalation({
+        conversation_id: activeId,
+        reason: escReason.trim() || "Request callback",
+        contact_name: escName.trim(),
+        contact_channel: escChannel.trim(),
+      });
+      setEscDone(true);
+      setTimeout(() => {
+        setEscalateOpen(false);
+        setEscDone(false);
+        setEscName("");
+        setEscChannel("");
+      }, 1400);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Failed to submit callback request.");
+    } finally {
+      setEscBusy(false);
     }
   }
 
@@ -398,11 +447,22 @@ export function ChatView() {
                       type="button"
                       onClick={() => {
                         setChatMenuOpen(false);
+                        setEscalateOpen(true);
+                      }}
+                      className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs text-[#008069] hover:bg-emerald-50"
+                    >
+                      <PhoneCall className="h-3.5 w-3.5" />
+                      Request callback
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setChatMenuOpen(false);
                         setConfirmAction({ type: "clear_all" });
                       }}
                       className="flex w-full items-center gap-2.5 px-3.5 py-2 text-left text-xs text-[#111b21] hover:bg-[#f5f6f6]"
                     >
-                      <RotateCcw className="h-3.5 w-3.5 text-[#54656f]" />
+                      <Trash2 className="h-3.5 w-3.5 text-[#54656f]" />
                       Clear all chats
                     </button>
                   </div>
@@ -491,6 +551,30 @@ export function ChatView() {
                           </div>
                         </div>
                       )}
+
+                      {/* Resume Gap -> Alumnx 6-Week Curriculum Roadmap */}
+                      {!isUser &&
+                        m.resume_summary?.curriculum_roadmap &&
+                        m.resume_summary.curriculum_roadmap.length > 0 && (
+                          <div className="mt-2 rounded-lg border border-emerald-200 bg-emerald-50/60 p-2.5">
+                            <div className="text-[11px] font-semibold text-emerald-900">
+                              Recommended Alumnx Roadmap (for your job gaps)
+                            </div>
+                            <div className="mt-1.5 grid grid-cols-1 gap-1.5 sm:grid-cols-2">
+                              {m.resume_summary.curriculum_roadmap.map((rm) => (
+                                <div
+                                  key={rm.week}
+                                  className="rounded-lg bg-white px-2.5 py-1.5 text-[10.5px] ring-1 ring-emerald-200/70"
+                                >
+                                  <div className="font-semibold text-[#008069]">
+                                    {rm.week}: {rm.title}
+                                  </div>
+                                  <div className="mt-0.5 text-[#54656f]">{rm.reason}</div>
+                                </div>
+                              ))}
+                            </div>
+                          </div>
+                        )}
 
                       {/* Job cards */}
                       {!isUser && m.jobs && m.jobs.length > 0 && (
@@ -587,15 +671,26 @@ export function ChatView() {
                               </div>
 
                               {m.sources?.length > 0 && (
-                                <div className="border-t border-[#e9edef] pt-1.5">
-                                  <span className="font-semibold text-[#54656f]">Sources: </span>
-                                  {m.sources.map((s, idx) => (
-                                    <span key={idx} className="text-[#54656f]">
-                                      {idx > 0 ? " · " : ""}
-                                      {s.section}
-                                      {s.page_start ? ` (p.${s.page_start})` : ""}
-                                    </span>
-                                  ))}
+                                <div className="flex flex-wrap items-center gap-1 border-t border-[#e9edef] pt-1.5">
+                                  <span className="font-semibold text-[#54656f]">Sources:</span>
+                                  {m.sources.map((s, idx) =>
+                                    s.id ? (
+                                      <button
+                                        key={idx}
+                                        type="button"
+                                        onClick={() => openSourceExcerpt(s.id, s.section)}
+                                        className="rounded bg-white px-1.5 py-0.5 text-[10px] font-medium text-[#008069] underline decoration-dotted ring-1 ring-[#d1d7db] hover:bg-emerald-50"
+                                      >
+                                        {s.section}
+                                        {s.page_start ? ` (p.${s.page_start})` : ""}
+                                      </button>
+                                    ) : (
+                                      <span key={idx} className="text-[#54656f]">
+                                        {s.section}
+                                        {s.page_start ? ` (p.${s.page_start})` : ""}
+                                      </span>
+                                    )
+                                  )}
                                 </div>
                               )}
 
@@ -694,6 +789,114 @@ export function ChatView() {
           </button>
         </div>
       </section>
+
+      {/* Verbatim PDF Source Excerpt Modal */}
+      {sourceModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={() => setSourceModal(null)}
+        >
+          <div
+            className="max-h-[80vh] w-full max-w-lg overflow-y-auto rounded-2xl bg-white p-5 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-2 border-b border-[#e9edef] pb-2.5">
+              <div>
+                <div className="text-sm font-semibold text-[#111b21]">
+                  {sourceModal.section}
+                </div>
+                <div className="text-[11px] text-[#667781]">
+                  {sourceModal.source || "Alumnx-AI-Labs-Overview.pdf"} · p.{sourceModal.page_start}
+                  {sourceModal.page_end > sourceModal.page_start ? `-${sourceModal.page_end}` : ""}
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSourceModal(null)}
+                className="rounded-full p-1 text-[#54656f] hover:bg-[#f0f2f5]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <pre className="mt-3 whitespace-pre-wrap font-sans text-xs leading-relaxed text-[#3b4a54]">
+              {sourceModal.content}
+            </pre>
+          </div>
+        </div>
+      )}
+
+      {/* Human Handoff / Callback Modal */}
+      {escalateOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={() => !escBusy && setEscalateOpen(false)}
+        >
+          <form
+            onSubmit={handleEscalateSubmit}
+            className="w-full max-w-sm rounded-2xl bg-white p-5 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-[#111b21]">
+                Request Callback
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEscalateOpen(false)}
+                className="rounded-full p-1 text-[#54656f] hover:bg-[#f0f2f5]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {escDone ? (
+              <div className="py-6 text-center text-sm font-medium text-[#008069]">
+                Sent! The team has your chat summary.
+              </div>
+            ) : (
+              <div className="mt-3 space-y-2.5 text-xs">
+                <input
+                  type="text"
+                  value={escName}
+                  onChange={(e) => setEscName(e.target.value)}
+                  placeholder="Your name (optional)"
+                  className="w-full rounded-lg border border-[#d1d7db] px-3 py-2 outline-none focus:border-[#008069]"
+                />
+                <input
+                  type="text"
+                  value={escChannel}
+                  onChange={(e) => setEscChannel(e.target.value)}
+                  placeholder="Email or WhatsApp (optional)"
+                  className="w-full rounded-lg border border-[#d1d7db] px-3 py-2 outline-none focus:border-[#008069]"
+                />
+                <textarea
+                  value={escReason}
+                  onChange={(e) => setEscReason(e.target.value)}
+                  rows={2}
+                  required
+                  className="w-full rounded-lg border border-[#d1d7db] px-3 py-2 outline-none focus:border-[#008069]"
+                />
+                <div className="flex justify-end gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() => setEscalateOpen(false)}
+                    className="rounded-full border border-[#d1d7db] px-4 py-1.5 font-medium text-[#3b4a54]"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={escBusy}
+                    className="inline-flex items-center gap-1.5 rounded-full bg-[#008069] px-4 py-1.5 font-medium text-white hover:bg-[#006e5a] disabled:opacity-60"
+                  >
+                    {escBusy && <Loader2 className="h-3 w-3 animate-spin" />}
+                    Send
+                  </button>
+                </div>
+              </div>
+            )}
+          </form>
+        </div>
+      )}
 
       {/* Professional Confirmation Modal */}
       {confirmAction && (

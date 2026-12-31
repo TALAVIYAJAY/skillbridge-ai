@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { fetchAnalytics, formatCost } from "@/lib/api";
 import type { AnalyticsData } from "@/types/app";
+import { EvalsHealthView } from "./EvalsHealthView";
 import { SessionInspector } from "./SessionInspector";
 
 const SENTIMENT_COLORS: Record<string, string> = {
@@ -41,7 +42,7 @@ export function DashboardView() {
   const [data, setData] = useState<AnalyticsData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
-  const [activeTab, setActiveTab] = useState<"overview" | "inspector">("overview");
+  const [activeTab, setActiveTab] = useState<"overview" | "inspector" | "evals">("overview");
   const [inspectChatId, setInspectChatId] = useState<string | null>(null);
   const [health, setHealth] = useState<{
     db?: { engine?: string; connected?: boolean };
@@ -135,6 +136,18 @@ export function DashboardView() {
               <MessagesSquare className="h-3.5 w-3.5" />
               Session &amp; Chat Inspector
             </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab("evals")}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-medium transition ${
+                activeTab === "evals"
+                  ? "bg-[#008069] text-white shadow-sm"
+                  : "text-[#54656f] hover:bg-[#f5f6f6]"
+              }`}
+            >
+              <ShieldCheck className="h-3.5 w-3.5" />
+              Evals &amp; Health
+            </button>
           </div>
 
           <a
@@ -160,6 +173,8 @@ export function DashboardView() {
 
       {activeTab === "inspector" ? (
         <SessionInspector initialChatId={inspectChatId} />
+      ) : activeTab === "evals" ? (
+        <EvalsHealthView onInspectChat={(id) => openInInspector(id)} />
       ) : (
         data && (
           <div className="space-y-5">

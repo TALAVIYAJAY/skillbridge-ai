@@ -144,6 +144,65 @@ export async function fetchAdminConversationDetail(
   return res.json();
 }
 
+export async function fetchKbChunk(chunkId: string): Promise<{
+  id: string;
+  section: string;
+  page_start: number;
+  page_end: number;
+  content: string;
+  source?: string;
+}> {
+  const res = await fetch(`/api/py/kb/${chunkId}`);
+  if (!res.ok) throw new Error("Source excerpt not found");
+  return res.json();
+}
+
+export async function createEscalation(payload: {
+  conversation_id: string;
+  reason: string;
+  contact_name?: string;
+  contact_channel?: string;
+}): Promise<{ ok: boolean; summary: string }> {
+  const res = await fetch("/api/py/escalate", {
+    method: "POST",
+    headers: headers({ "Content-Type": "application/json" }),
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({ detail: "Failed to request callback" }));
+    throw new Error(err.detail || "Escalation failed");
+  }
+  return res.json();
+}
+
+export async function fetchBudgetStatus() {
+  const res = await fetch("/api/py/budget", { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to load budget");
+  return res.json();
+}
+
+export async function fetchEvalsReport() {
+  const res = await fetch("/api/py/analytics/evals", { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to load evals");
+  return res.json();
+}
+
+export async function fetchEscalations() {
+  const res = await fetch("/api/py/analytics/escalations", { cache: "no-store" });
+  if (!res.ok) throw new Error("Failed to load escalations");
+  return res.json();
+}
+
+export async function updateEscalationStatus(id: number, status: "open" | "resolved") {
+  const res = await fetch(`/api/py/analytics/escalations/${id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ status }),
+  });
+  if (!res.ok) throw new Error("Failed to update escalation");
+  return res.json();
+}
+
 export function formatCost(usd: number): string {
   if (!usd || usd <= 0) return "$0.0000";
   if (usd < 0.01) return `$${usd.toFixed(5)}`;

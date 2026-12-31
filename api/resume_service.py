@@ -362,7 +362,107 @@ def find_ranked_jobs_for_resume(resume_text: str, profile: dict[str, Any], top_n
         "total_candidates": len(merged),
         "tools_called": calls_made,
         "errors": errors,
+        "curriculum_roadmap": build_curriculum_roadmap(profile, ranked[:top_n]),
     }
+
+
+ALUMNX_WEEK_MAP = [
+    {
+        "week": "Week 1",
+        "title": "Generative AI & LLM Foundations",
+        "skills": ["llm", "genai", "prompt", "api", "chatbot", "gemini", "openai"],
+        "project": "The eCommerce Chatbot",
+    },
+    {
+        "week": "Week 2",
+        "title": "Building AI Agents",
+        "skills": ["agent", "agents", "langchain", "langgraph", "crewai", "adk", "agno", "eval", "evals", "observability"],
+        "project": "The Pet Store WhatsApp Agent",
+    },
+    {
+        "week": "Week 3",
+        "title": "Agentic Applications in Production",
+        "skills": ["multi-agent", "memory", "guardrail", "guardrails", "security", "ai security", "harness", "sdd"],
+        "project": "The Agentic App",
+    },
+    {
+        "week": "Week 4",
+        "title": "Retrieval-Augmented Generation (RAG)",
+        "skills": ["rag", "vector", "embedding", "embeddings", "chunking", "pgvector", "multimodal"],
+        "project": "The RAG Chatbot",
+    },
+    {
+        "week": "Week 5",
+        "title": "Enterprise Knowledge Systems",
+        "skills": ["graphrag", "hybrid rag", "agentic rag", "rag eval", "rag security", "knowledge base"],
+        "project": "The Knowledge Base",
+    },
+    {
+        "week": "Week 6",
+        "title": "Tool Integration with MCP",
+        "skills": ["mcp", "model context protocol", "remote mcp", "tool", "tools"],
+        "project": "The MCP Toolbox",
+    },
+]
+
+
+def build_curriculum_roadmap(profile: dict[str, Any], ranked_jobs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Map real skill gaps from matched Alumnx jobs directly to Alumnx AI FDE Accelerator weeks."""
+    user_skills_l = {s.lower() for s in (profile.get("skills") or [])}
+    gap_counts: dict[str, int] = {}
+
+    for j in ranked_jobs[:6]:
+        for g in (j.get("missing_skills") or []):
+            gl = g.lower()
+            if "yrs exp" in gl:
+                continue
+            gap_counts[g] = gap_counts.get(g, 0) + 1
+        title_l = (j.get("title") or "").lower()
+        for kw, label in [
+            ("rag", "RAG"),
+            ("graphrag", "GraphRAG"),
+            ("agent", "AI Agents"),
+            ("mcp", "MCP"),
+            ("security", "AI Security"),
+            ("eval", "Evals & Observability"),
+            ("llm", "LLM APIs"),
+        ]:
+            if kw in title_l and kw not in user_skills_l:
+                gap_counts[label] = gap_counts.get(label, 0) + 1
+
+    # Always highlight the highest-leverage FDE weeks even if resume is strong
+    roadmap: list[dict[str, Any]] = []
+    seen_weeks: set[str] = set()
+    for gap_label, job_hits in sorted(gap_counts.items(), key=lambda kv: kv[1], reverse=True):
+        gl = gap_label.lower()
+        for wk in ALUMNX_WEEK_MAP:
+            if wk["week"] in seen_weeks:
+                continue
+            if any(sk in gl or gl in sk for sk in wk["skills"]):
+                seen_weeks.add(wk["week"])
+                roadmap.append({
+                    "week": wk["week"],
+                    "title": wk["title"],
+                    "project": wk["project"],
+                    "gap_skill": gap_label,
+                    "job_hits": job_hits,
+                    "reason": f"Appears in {job_hits} of your top matched role(s) — built hands-on in {wk['project']}.",
+                })
+                break
+
+    if not roadmap:
+        # Suggest advanced enterprise weeks if candidate already covers basics
+        for wk in (ALUMNX_WEEK_MAP[4], ALUMNX_WEEK_MAP[5]):
+            roadmap.append({
+                "week": wk["week"],
+                "title": wk["title"],
+                "project": wk["project"],
+                "gap_skill": "Production Depth",
+                "job_hits": len(ranked_jobs[:5]),
+                "reason": f"Deepens production readiness alongside your existing skills via {wk['project']}.",
+            })
+
+    return roadmap[:4]
 
 
 def search_jobs_by_text(query: str, top_n: int = 8) -> dict[str, Any]:

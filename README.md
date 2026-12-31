@@ -1,68 +1,61 @@
 # SkillBridge AI
 
-A WhatsApp-style light-mode conversational AI assistant with **grounded knowledge-base RAG**, **PDF/DOCX resume analysis + read-only MCP job matching**, **stage-wise token/cost tracking**, and an **analytics dashboard separating Human Provided feedback from AI Evaluated sentiment**.
+A production-ready, WhatsApp light-mode conversational AI assistant built with **Next.js 15**, **FastAPI**, **Hybrid RAG (`BM25 + gemini-embedding-001 256d + RRF`)**, **Read-Only Alumnx Jobs MCP**, **10-Message Rolling Summary Memory**, **Human Handoff Escalations**, **Observability & Offline RAGAS-Style Evals**, and a **1-line embeddable `widget.js`**.
 
-## Features
-- **WhatsApp Light-Mode Chat UI (`/`):**
-  - Persistent multi-turn chat history isolated per anonymous browser workspace (`X-Workspace-Id` in `localStorage` — zero login friction, zero cross-user pollution).
-  - Answers strictly from the 17-page Alumnx AI Labs overview knowledge base (`api/kb_data.json`, 35 section-aware chunks) using **Hybrid BM25 + RRF retrieval** and a **strict refusal gate** when information isn't in the KB.
-  - Inline **source citations**, expandable **per-message & per-stage token/cost breakdown** (USD + INR), and **Happy / Neutral / Not happy** feedback buttons.
-- **Resume Analysis & Smart Job Matching (Read-Only MCP):**
-  - Upload **PDF or Word (`.docx`)** resumes right inside chat (validated, 5 MB max, parsed strictly in memory — raw files never saved to disk).
-  - Extracts structured non-PII profile (skills, experience years, target roles) and fans out across read-only Alumnx Jobs MCP tools (`search_jobs_by_resume`, `match_jobs`, `search_jobs_by_keyword`).
-  - **`post_job` is explicitly blocked** by an allowlist.
-  - Custom **experience-fit & skill-overlap re-ranker** scores every role, flags gaps, deduplicates listings, and explains why each role fits.
-- **Analytics Dashboard (`/dashboard`):**
-  - Open aggregated view (zero raw resumes or PII exposed).
-  - KPI cards, **Question Categories** bar chart, **two strictly separated Sentiment cards (`Human Provided` vs `AI Evaluated`)**, **Stage-wise Token & Cost breakdown**, and anonymized conversation-level metrics.
+> **Live App:** https://skillbridge-ai-six-pi.vercel.app  
+> **Admin Dashboard:** https://skillbridge-ai-six-pi.vercel.app/dashboard  
+> **Swagger / OpenAPI Docs:** https://skillbridge-ai-six-pi.vercel.app/api/py/docs  
 
-## Tech Stack
-- **Frontend:** Next.js 15 (App Router), React 19, TypeScript, Tailwind CSS v4, Lucide Icons, Recharts
-- **Backend:** FastAPI (`/api/py/*`) on Vercel Serverless Functions
-- **AI:** Google Gemini (`google-genai`) with automatic deterministic fallbacks
-- **Database:** Dual-engine — **SQLite (`skillbridge.db`)** locally when `DATABASE_URL` is unset, **Neon PostgreSQL** automatically on Vercel when `DATABASE_URL` is set
+## Core Features
+- **Scope 1 — Grounded KB Chat & Cost Tracking (`/`):**
+  - WhatsApp Light-Mode UI with isolated anonymous workspaces (`X-Workspace-Id` — zero login friction, zero cross-user pollution).
+  - Hybrid RAG over 35 section-aware chunks from the 17-page Alumnx overview PDF (`BM25` + precomputed `256d gemini-embedding-001` vectors + `RRF`) with a **pre-LLM refusal gate**.
+  - **10-Message Rolling Summary Memory** (`conversation_summaries` table) compresses turns `1–10`, `11–20`, etc. for long-chat recall at flat token cost.
+  - **Clickable Verbatim Source Viewer** shows exact PDF chunk text & page range.
+  - **Official Google Paid-Tier Cost Tracking** (incl. `thoughtsTokenCount`), stage-wise breakdown, USD & INR display.
+- **Scope 2 — Resume Analysis, Read-Only MCP & Curriculum Mapper:**
+  - Safe in-memory PDF/DOCX parsing (5 MB max, raw files never stored on disk).
+  - Extracts non-PII skills & paid **Work Experience years** (ignores Education dates).
+  - Fans out across 3 read-only Alumnx Jobs MCP tools (`search_jobs_by_resume`, `match_jobs`, `search_jobs_by_keyword`); **`post_job` is hard-blocked**.
+  - Custom experience-fit & skill-overlap re-ranker + **Resume Gap → Alumnx 6-Week Curriculum Roadmap** mapper.
+- **Scope 3 — 3-Tab Admin Analytics Dashboard (`/dashboard`):**
+  - **`Overview`:** KPIs, strictly separated **`Human Provided`** vs **`AI Evaluated`** donuts, `Mixed (X Human · Y AI)` badges, Question Categories, Stage-wise Cost, soft-delete preserving billing, and `System & MCP Security Status`.
+  - **`Session & Chat Inspector`:** Fixed-height 3-column drilldown (`Browser Sessions → Chats → Turn-by-Turn Trace` incl. rolling memory checkpoints), responsive mobile step navigation.
+  - **`Evals & Health`:** Offline RAGAS-style `LLM-as-a-Judge` scores, **Live Budget Reconciliation** (`/v1/usage` vs. calculated DB sum), **`p50`/`p95` latency & fallback rate**, **`KB Gaps Queue`**, **`Human Escalations`** queue (AI 3-line summary + Resolve), and copyable **1-line `widget.js` embed snippet**.
+- **Reliability & Optional Langfuse:**
+  - Primary → Automatic Backup Gemini failover (`ALUMNX_GEMINI_API_KEY` proxy `gemini-3.1-flash-lite` → personal `GEMINI_API_KEY` direct Google).
+  - Optional env-gated **Langfuse** REST trace hook (`api/langfuse_client.py`).
+
+## Verified Evaluation & Test Results
+
+| Suite | Command | Result |
+| :--- | :--- | :--- |
+| **Unit & Retrieval Evals** | `python evals/run_evals.py --live` | **`33 passed, 0 failed`** |
+| **Full E2E Suite** *(incl. 12-msg rolling summary trigger!)* | `python evals/test_e2e_all.py` | **`30 passed, 0 failed`** |
+| **Offline RAGAS-Style `LLM-as-a-Judge`** | `python evals/run_rag_evals.py` | **`Context Recall: 100%` · `Faithfulness: 90%` · `Answer Relevance: 100%` · `Refusal Accuracy: 100%`** (`₹0.52` one-time cost) |
+
+## Drop-In Website Embed (`alumnx.com`)
+
+```html
+<script src="https://skillbridge-ai-six-pi.vercel.app/widget.js" defer></script>
+```
 
 ## Local Setup
 
 ```bash
-# 1. Environment variables
 cp .env.example .env
-# Add GEMINI_API_KEY and ALUMNX_MCP_URL
+# Add ALUMNX_GEMINI_API_KEY, ALUMNX_GEMINI_BASE_URL, GEMINI_API_KEY, ALUMNX_MCP_URL
+# Keep DATABASE_URL commented out locally for SQLite
 
-# 2. Frontend dependencies
 npm install
-
-# 3. Backend dependencies
-python -m venv .venv
-.venv\Scripts\activate      # macOS/Linux: source .venv/bin/activate
 pip install -r requirements.txt
 
-# 4. Run FastAPI backend (http://127.0.0.1:8000)
 uvicorn api.index:app --reload --port 8000
-
-# 5. Run Next.js frontend (http://localhost:3000)
 npm run dev
 ```
 
-## Verification & Evals
-
-```bash
-# Run automated eval suite (KB grounding, refusal, MCP allowlist, parser, re-ranker, cost math)
-python evals/run_evals.py
-
-# Production frontend build check
-npm run build
-```
-
-## Environment Variables
-| Variable | Purpose |
-| :--- | :--- |
-| `GEMINI_API_KEY` | Server-side Gemini API key (optional fallback if unset) |
-| `ALUMNX_MCP_URL` | Personal Alumnx Jobs MCP URL (server-side only; never commit or expose) |
-| `DATABASE_URL` | Optional locally (uses SQLite); Neon PostgreSQL URL on Vercel |
-
-## Design Decisions & Security
-- **Zero-login anonymous workspace isolation (`Option C`):** Keeps judging instant while isolating every browser's chats and resumes. In production, `/dashboard` would be placed behind admin/SSO auth.
-- **Strictly read-only MCP:** Allowlist restricts calls to search/match tools only (`post_job` raises `PermissionError`).
-- **In-memory resume parsing:** Uploaded PDF/DOCX bytes are never written to disk or exposed across sessions.
-- **Dual-engine portability:** Identical API behavior on SQLite (local) and Neon PostgreSQL (Vercel).
+## Security Notes
+- All secrets live exclusively in server env vars (never committed, logged, or exposed).
+- Read-only MCP allowlist hard-blocks `post_job` (`PermissionError`).
+- Raw uploaded resume files are parsed strictly in memory and never stored or displayed.
+- In enterprise production, `/dashboard` and `/api/py/analytics/*` should sit behind Admin SSO / RBAC.

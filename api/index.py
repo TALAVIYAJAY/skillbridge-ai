@@ -12,6 +12,8 @@ from api.analytics import (
     get_admin_conversation_detail,
     get_admin_sessions,
     get_dashboard_analytics,
+    get_escalations,
+    get_evals_and_observability,
 )
 from api.db import check_db_connection, execute, fetch_all, fetch_one
 from api.gemini_service import (
@@ -19,6 +21,7 @@ from api.gemini_service import (
     is_gemini_configured,
     is_google_backup_configured,
 )
+from api.langfuse_client import is_langfuse_configured, log_trace_event
 from api.mcp_client import ALLOWED_MCP_TOOLS, is_mcp_configured
 from api.pricing import DEFAULT_CHAT_MODEL, DEFAULT_EMBED_MODEL, usd_to_inr
 from api.rag import (
@@ -204,6 +207,17 @@ class FeedbackRequest(BaseModel):
     comment: Optional[str] = ""
 
 
+class EscalationRequest(BaseModel):
+    conversation_id: str
+    reason: str = Field(..., min_length=2, max_length=300)
+    contact_name: Optional[str] = Field(default="", max_length=120)
+    contact_channel: Optional[str] = Field(default="", max_length=160)
+
+
+class EscalationStatusRequest(BaseModel):
+    status: str = Field(..., pattern="^(open|resolved)$")
+
+
 @app.get("/api/py/health")
 def health() -> dict:
     db_status = check_db_connection()
@@ -227,6 +241,7 @@ def health() -> dict:
             "gemini_configured": is_gemini_configured(),
             "alumnx_proxy_configured": is_alumnx_proxy_configured(),
             "google_backup_configured": is_google_backup_configured(),
+            "langfuse_configured": is_langfuse_configured(),
         },
         "mcp": {
             "configured": is_mcp_configured(),
@@ -524,6 +539,23 @@ def chat(
 
     _update_conversation_totals(conv_id, total_in, total_out, total_cost, messages_added=2)
 
+    # Optional env-gated Langfuse trace hook (no-op if keys unset)
+    log_trace_event(
+        name="skillbridge_chat_turn",
+        user_id=ws,
+        session_id=conv_id,
+        input_text=user_text,
+        output_text=reply_text,
+        metadata={
+            "category": category,
+            "grounded": grounded,
+            "refused": refused,
+            "tokens_in": total_in,
+            "tokens_out": total_out,
+            "cost_usd": round(total_cost, 6),
+        },
+    )
+
     # Option B: Progressive Rolling Summary every 10 messages (msg 10, 20, 30...)
     new_total_msgs = len(all_history_rows) + 2
     if new_total_msgs >= last_summarized_idx + 10 and new_total_msgs % 10 == 0:
@@ -668,6 +700,7 @@ async def upload_resume(
         "target_roles": profile.get("target_roles", []),
         "total_candidates": match_res["total_candidates"],
         "tools_called": match_res["tools_called"],
+        "curriculum_roadmap": match_res.get("curriculum_roadmap", []),
     }
 
     execute(
@@ -773,3 +806,114 @@ def analytics_conversation_detail(conversation_id: str) -> dict:
     if not detail:
         raise HTTPException(status_code=404, detail="Conversation not found")
     return detail
+
+
+@app.get("/api/py/kb/{chunk_id}")
+def get_kb_chunk(chunk_id: str) -> dict:
+    """Return exact verbatim chunk text from the Alumnx PDF for citation proof."""
+    kb = load_kb()
+    for c in kb.get("chunks", []):
+        if c["id"] == chunk_id:
+            return {
+                "id": c["id"],
+                "section": c["section"],
+                "page_start": c["page_start"],
+                "page_end": c["page_end"],
+                "content": c["content"],
+                "source": kb.get("source"),
+            }
+    raise HTTPException(status_code=404, detail="KB chunk not found")
+
+
+@app.get("/api/py/budget")
+def get_budget_status() -> dict:
+    """Reconcile calculated DB spend vs. live Alumnx proxy /v1/usage (key never exposed)."""
+    import os
+    import httpx
+
+    calc_row = fetch_one("SELECT COALESCE(SUM(total_cost_usd), 0) AS total_usd FROM conversations") or {}
+    calculated_usd = round(float(calc_row.get("total_usd") or 0.0), 6)
+
+    key = os.getenv("ALUMNX_GEMINI_API_KEY", "").strip()
+    base = os.getenv("ALUMNX_GEMINI_BASE_URL", "").strip().rstrip("/")
+    actual = None
+    if key and base:
+        try:
+            with httpx.Client(timeout=6.0) as client:
+                r = client.get(f"{base}/v1/usage", headers={"Authorization": f"Bearer {key}"})
+                if r.status_code == 200:
+                    actual = r.json()
+        except Exception:
+            actual = None
+
+    return {
+        "calculated_usd": calculated_usd,
+        "calculated_inr": usd_to_inr(calculated_usd),
+        "budget_cap_usd": 0.55,
+        "budget_cap_inr": 50.0,
+        "proxy_configured": bool(key and base),
+        "actual_proxy_usage": actual,
+    }
+
+
+@app.post("/api/py/escalate")
+def create_escalation(
+    body: EscalationRequest,
+    x_workspace_id: Optional[str] = Header(default=None),
+) -> dict:
+    """Human Handoff: escalate a conversation with a compact AI summary for Alumnx team."""
+    ws = _safe_workspace(x_workspace_id)
+    conv = fetch_one(
+        "SELECT id, title FROM conversations WHERE id = ? AND workspace_id = ?",
+        (body.conversation_id, ws),
+    )
+    if not conv:
+        raise HTTPException(status_code=404, detail="Conversation not found")
+
+    msgs = fetch_all(
+        "SELECT role, content FROM messages WHERE conversation_id = ? AND workspace_id = ? ORDER BY created_at DESC LIMIT 6",
+        (body.conversation_id, ws),
+    )
+    s_res = summarize_history_chunk("", list(reversed(msgs)))
+    now = _now_iso()
+    execute(
+        """
+        INSERT INTO escalations (
+            conversation_id, workspace_id, reason, contact_name,
+            contact_channel, summary_text, status, created_at, updated_at
+        ) VALUES (?, ?, ?, ?, ?, ?, 'open', ?, ?)
+        """,
+        (
+            body.conversation_id,
+            ws,
+            body.reason.strip(),
+            (body.contact_name or "").strip(),
+            (body.contact_channel or "").strip(),
+            s_res["summary"],
+            now,
+            now,
+        ),
+    )
+    return {"ok": True, "status": "open", "summary": s_res["summary"]}
+
+
+@app.get("/api/py/analytics/evals")
+def analytics_evals() -> dict:
+    return get_evals_and_observability()
+
+
+@app.get("/api/py/analytics/escalations")
+def analytics_escalations() -> dict:
+    return get_escalations()
+
+
+@app.patch("/api/py/analytics/escalations/{esc_id}")
+def update_escalation_status(esc_id: int, body: EscalationStatusRequest) -> dict:
+    row = fetch_one("SELECT id FROM escalations WHERE id = ?", (esc_id,))
+    if not row:
+        raise HTTPException(status_code=404, detail="Escalation not found")
+    execute(
+        "UPDATE escalations SET status = ?, updated_at = ? WHERE id = ?",
+        (body.status, _now_iso(), esc_id),
+    )
+    return {"ok": True, "id": esc_id, "status": body.status}

@@ -483,3 +483,112 @@ def get_admin_conversation_detail(conversation_id: str) -> dict[str, Any] | None
             for s in summaries
         ],
     }
+
+
+def _percentile(values: list[int], pct: float) -> int:
+    if not values:
+        return 0
+    s = sorted(values)
+    idx = min(len(s) - 1, max(0, int(round((pct / 100.0) * (len(s) - 1)))))
+    return int(s[idx])
+
+
+def get_evals_and_observability() -> dict[str, Any]:
+    """Return offline golden-set eval report + live p50/p95 latency + KB Gaps Queue."""
+    import json
+    from pathlib import Path
+
+    report_path = Path(__file__).resolve().parent.parent / "evals" / "latest_report.json"
+    eval_report = None
+    if report_path.exists():
+        try:
+            eval_report = json.loads(report_path.read_text(encoding="utf-8"))
+        except Exception:
+            eval_report = None
+
+    lat_rows = fetch_all("SELECT latency_ms FROM messages WHERE role = 'assistant' AND latency_ms > 0")
+    lats = [int(r["latency_ms"]) for r in lat_rows]
+
+    # KB Gaps Queue: every Out-of-KB refused turn OR Human 'not_happy' turn
+    gap_rows = fetch_all(
+        """
+        SELECT
+            m.id AS assistant_msg_id,
+            m.conversation_id,
+            m.category,
+            m.refused,
+            m.created_at,
+            (SELECT u.content FROM messages u
+             WHERE u.conversation_id = m.conversation_id AND u.role = 'user' AND u.created_at <= m.created_at
+             ORDER BY u.created_at DESC LIMIT 1) AS user_question,
+            (SELECT f.rating FROM feedback_events f WHERE f.message_id = m.id ORDER BY f.created_at DESC LIMIT 1) AS human_rating
+        FROM messages m
+        WHERE m.role = 'assistant'
+          AND (m.refused = 1 OR m.id IN (SELECT message_id FROM feedback_events WHERE rating = 'not_happy'))
+        ORDER BY m.created_at DESC
+        LIMIT 25
+        """
+    )
+
+    kb_gaps = []
+    for g in gap_rows:
+        reason = "Out-of-KB refused" if g.get("refused") else "User marked Not happy"
+        if g.get("refused") and g.get("human_rating") == "not_happy":
+            reason = "Refused + Not happy"
+        kb_gaps.append({
+            "message_id": str(g["assistant_msg_id"])[:8],
+            "conversation_id": str(g["conversation_id"]),
+            "question": (g.get("user_question") or "(unknown)")[:180],
+            "category": g.get("category") or "Out of Scope",
+            "reason": reason,
+            "created_at": g["created_at"],
+        })
+
+    # Provider fallback count
+    fb_row = fetch_one("SELECT COUNT(*) AS cnt FROM usage_logs WHERE model = 'deterministic-fallback'") or {}
+    total_calls_row = fetch_one("SELECT COUNT(*) AS cnt FROM usage_logs") or {}
+    total_calls = int(total_calls_row.get("cnt") or 0)
+
+    return {
+        "eval_report": eval_report,
+        "latency": {
+            "sample_count": len(lats),
+            "p50_ms": _percentile(lats, 50),
+            "p95_ms": _percentile(lats, 95),
+            "max_ms": max(lats) if lats else 0,
+        },
+        "reliability": {
+            "total_stage_calls": total_calls,
+            "fallback_calls": int(fb_row.get("cnt") or 0),
+        },
+        "kb_gaps_queue": kb_gaps,
+    }
+
+
+def get_escalations() -> dict[str, Any]:
+    rows = fetch_all(
+        """
+        SELECT id, conversation_id, workspace_id, reason, contact_name,
+               contact_channel, summary_text, status, created_at, updated_at
+        FROM escalations
+        ORDER BY CASE WHEN status = 'open' THEN 0 ELSE 1 END, created_at DESC
+        LIMIT 50
+        """
+    )
+    items = [
+        {
+            "id": int(r["id"]),
+            "conversation_id": str(r["conversation_id"]),
+            "workspace_short": str(r.get("workspace_id") or "")[:10],
+            "reason": r["reason"],
+            "contact_name": r.get("contact_name") or "",
+            "contact_channel": r.get("contact_channel") or "",
+            "summary_text": r.get("summary_text") or "",
+            "status": r["status"],
+            "created_at": r["created_at"],
+            "updated_at": r["updated_at"],
+        }
+        for r in rows
+    ]
+    open_count = sum(1 for i in items if i["status"] == "open")
+    return {"open_count": open_count, "total": len(items), "escalations": items}

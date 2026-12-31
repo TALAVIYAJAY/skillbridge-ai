@@ -226,7 +226,7 @@ def retrieve_kb_chunks(
     is_grounded = bool(
         (max_bm25 >= 4.2 and len(matched_q_terms) >= 1)
         or (len(matched_q_terms) >= 2 and coverage >= 0.45 and max_bm25 >= 2.6)
-        or (retrieval_mode == "hybrid_bm25_dense_rrf" and top_dense >= 0.62)
+        or (retrieval_mode == "hybrid_bm25_dense_rrf" and top_dense >= 0.65)
     )
 
     return {

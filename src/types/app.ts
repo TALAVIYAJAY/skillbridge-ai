@@ -24,6 +24,15 @@ export interface JobMatch {
   why_it_fits: string;
 }
 
+export interface CurriculumRoadmapItem {
+  week: string;
+  title: string;
+  project: string;
+  gap_skill: string;
+  job_hits: number;
+  reason: string;
+}
+
 export interface ResumeSummary {
   file_type?: string;
   experience_years?: number;
@@ -31,6 +40,7 @@ export interface ResumeSummary {
   target_roles?: string[];
   total_candidates?: number;
   tools_called?: string[];
+  curriculum_roadmap?: CurriculumRoadmapItem[];
 }
 
 export interface UsageStage {
