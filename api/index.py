@@ -68,6 +68,12 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def _faq_cache_key(text: str) -> str:
+    import re
+    clean = re.sub(r"[^a-z0-9\s]+", "", (text or "").lower())
+    return re.sub(r"\s+", " ", clean).strip()[:180]
+
+
 def _safe_workspace(x_workspace_id: Optional[str]) -> str:
     ws = (x_workspace_id or "").strip()
     if not ws or len(ws) > 100:
@@ -449,55 +455,88 @@ def chat(
             )
             grounded = False
     else:
-        rag = retrieve_kb_chunks(retrieval_query, top_k=5, use_dense=True)
-        if rag.get("embed_tokens"):
+        cache_key = _faq_cache_key(user_text) if not history else ""
+        cached = fetch_one("SELECT * FROM faq_cache WHERE query_key = ?", (cache_key,)) if cache_key else None
+        if cached:
+            reply_text = str(cached["answer_text"])
+            sources = json.loads(cached.get("sources_json") or "[]")
+            grounded = True
+            refused = False
+            execute(
+                "UPDATE faq_cache SET hit_count = hit_count + 1, updated_at = ? WHERE query_key = ?",
+                (_now_iso(), cache_key),
+            )
             _log_usage(
                 conv_id, asst_msg_id, ws,
-                stage="kb_embedding",
-                model=rag["embed_model"],
-                tokens_in=rag["embed_tokens"],
+                stage="kb_cache_hit",
+                model="faq-cache",
+                tokens_in=0,
                 tokens_out=0,
-                cost_usd=rag["embed_cost_usd"],
-                latency_ms=rag["embed_latency_ms"],
+                cost_usd=0.0,
+                latency_ms=5,
             )
-            total_in += rag["embed_tokens"]
-            total_cost += rag["embed_cost_usd"]
-            total_latency += rag["embed_latency_ms"]
-
-        if not rag["grounded"]:
-            reply_text = REFUSAL_MESSAGE
-            grounded = False
-            refused = True
         else:
-            gen = answer_from_kb(user_text, history, rag["chunks"], rolling_summary=rolling_summary)
-            reply_text = gen["text"]
-            refused = bool(gen.get("refused", False))
-            grounded = not refused
-            sources = [
-                {
-                    "id": c["id"],
-                    "section": c["section"],
-                    "page_start": c["page_start"],
-                    "page_end": c["page_end"],
-                    "bm25": c["bm25"],
-                    "rrf": c["rrf"],
-                }
-                for c in rag["chunks"]
-            ]
-            if gen["tokens_in"] or gen["tokens_out"]:
+            rag = retrieve_kb_chunks(retrieval_query, top_k=5, use_dense=True)
+            if rag.get("embed_tokens"):
                 _log_usage(
                     conv_id, asst_msg_id, ws,
-                    stage="kb_answer",
-                    model=gen["model"],
-                    tokens_in=gen["tokens_in"],
-                    tokens_out=gen["tokens_out"],
-                    cost_usd=gen["cost_usd"],
-                    latency_ms=gen["latency_ms"],
+                    stage="kb_embedding",
+                    model=rag["embed_model"],
+                    tokens_in=rag["embed_tokens"],
+                    tokens_out=0,
+                    cost_usd=rag["embed_cost_usd"],
+                    latency_ms=rag["embed_latency_ms"],
                 )
-            total_in += gen["tokens_in"]
-            total_out += gen["tokens_out"]
-            total_cost += gen["cost_usd"]
-            total_latency += gen["latency_ms"]
+                total_in += rag["embed_tokens"]
+                total_cost += rag["embed_cost_usd"]
+                total_latency += rag["embed_latency_ms"]
+
+            if not rag["grounded"]:
+                reply_text = REFUSAL_MESSAGE
+                grounded = False
+                refused = True
+            else:
+                gen = answer_from_kb(user_text, history, rag["chunks"], rolling_summary=rolling_summary)
+                reply_text = gen["text"]
+                refused = bool(gen.get("refused", False))
+                grounded = not refused
+                sources = [
+                    {
+                        "id": c["id"],
+                        "section": c["section"],
+                        "page_start": c["page_start"],
+                        "page_end": c["page_end"],
+                        "bm25": c["bm25"],
+                        "rrf": c["rrf"],
+                    }
+                    for c in rag["chunks"]
+                ]
+                if gen["tokens_in"] or gen["tokens_out"]:
+                    _log_usage(
+                        conv_id, asst_msg_id, ws,
+                        stage="kb_answer",
+                        model=gen["model"],
+                        tokens_in=gen["tokens_in"],
+                        tokens_out=gen["tokens_out"],
+                        cost_usd=gen["cost_usd"],
+                        latency_ms=gen["latency_ms"],
+                    )
+                total_in += gen["tokens_in"]
+                total_out += gen["tokens_out"]
+                total_cost += gen["cost_usd"]
+                total_latency += gen["latency_ms"]
+                # Cache standalone grounded answers (only real LLM responses, never fallbacks)
+                if cache_key and grounded and not refused and gen.get("model") != "deterministic-fallback":
+                    try:
+                        execute(
+                            """
+                            INSERT INTO faq_cache (query_key, answer_text, sources_json, category, hit_count, created_at, updated_at)
+                            VALUES (?, ?, ?, ?, 0, ?, ?)
+                            """,
+                            (cache_key, reply_text, json.dumps(sources), category, _now_iso(), _now_iso()),
+                        )
+                    except Exception:
+                        pass
 
     # Automatic AI-evaluated sentiment (stored separately from human_provided feedback)
     sent = evaluate_sentiment_ai(user_text, reply_text)

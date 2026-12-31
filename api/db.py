@@ -162,6 +162,17 @@ def _init_schema_statements() -> list[str]:
             updated_at TEXT NOT NULL
         )
         """,
+        """
+        CREATE TABLE IF NOT EXISTS faq_cache (
+            query_key TEXT PRIMARY KEY,
+            answer_text TEXT NOT NULL,
+            sources_json TEXT DEFAULT '[]',
+            category TEXT DEFAULT '',
+            hit_count INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL
+        )
+        """,
         "CREATE INDEX IF NOT EXISTS idx_conv_ws ON conversations(workspace_id)",
         "CREATE INDEX IF NOT EXISTS idx_msg_conv ON messages(conversation_id)",
         "CREATE INDEX IF NOT EXISTS idx_usage_conv ON usage_logs(conversation_id)",

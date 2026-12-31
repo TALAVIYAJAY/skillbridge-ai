@@ -524,7 +524,15 @@ def get_evals_and_observability() -> dict[str, Any]:
             (SELECT f.rating FROM feedback_events f WHERE f.message_id = m.id ORDER BY f.created_at DESC LIMIT 1) AS human_rating
         FROM messages m
         WHERE m.role = 'assistant'
-          AND (m.refused = 1 OR m.id IN (SELECT message_id FROM feedback_events WHERE rating = 'not_happy'))
+          AND (
+            m.refused = 1
+            OR m.id IN (SELECT message_id FROM feedback_events WHERE rating = 'not_happy')
+            OR m.id IN (
+              SELECT s.message_id FROM sentiment_logs s
+              WHERE s.sentiment = 'not_happy'
+                AND s.message_id NOT IN (SELECT message_id FROM feedback_events)
+            )
+          )
         ORDER BY m.created_at DESC
         LIMIT 25
         """
@@ -532,9 +540,15 @@ def get_evals_and_observability() -> dict[str, Any]:
 
     kb_gaps = []
     for g in gap_rows:
-        reason = "Out-of-KB refused" if g.get("refused") else "User marked Not happy"
-        if g.get("refused") and g.get("human_rating") == "not_happy":
+        hr = g.get("human_rating")
+        if g.get("refused") and hr == "not_happy":
             reason = "Refused + Not happy"
+        elif g.get("refused"):
+            reason = "Out-of-KB refused"
+        elif hr == "not_happy":
+            reason = "User marked Not happy"
+        else:
+            reason = "AI detected Not happy"
         kb_gaps.append({
             "message_id": str(g["assistant_msg_id"])[:8],
             "conversation_id": str(g["conversation_id"]),
