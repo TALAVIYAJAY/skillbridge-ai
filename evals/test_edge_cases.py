@@ -160,8 +160,11 @@ def main():
             f"got {sums}",
         )
 
-        # 5. Simulated Primary (429) -> Backup (google_direct) automatic failover
+        # 5. Simulated Primary (429) -> 1 short jitter retry -> Backup (google_direct) automatic failover
+        from api.gemini_service import reset_provider_cooldowns
+        reset_provider_cooldowns()
         resp_429 = MagicMock(status_code=429)
+        resp_401 = MagicMock(status_code=401)
         resp_200 = MagicMock(status_code=200)
         resp_200.json.return_value = {
             "candidates": [{"content": {"parts": [{"text": "OK from backup"}]}}],
@@ -172,14 +175,46 @@ def main():
             "ALUMNX_GEMINI_BASE_URL": "https://fake-proxy.example.com",
             "GEMINI_API_KEY": "fake-google",
         }
-        with patch.dict(os.environ, fake_env, clear=False), patch("api.gemini_service.httpx.Client") as mock_cli:
-            mock_cli.return_value.__enter__.return_value.post.side_effect = [resp_429, resp_200]
+        with (
+            patch.dict(os.environ, fake_env, clear=False),
+            patch("api.gemini_service.httpx.Client") as mock_cli,
+            patch("api.gemini_service.time.sleep") as mock_sleep,
+        ):
+            mock_post = mock_cli.return_value.__enter__.return_value.post
+            mock_post.side_effect = [resp_429, resp_429, resp_200]
             res = generate_text("test failover")
             check(
-                "429 on Alumnx proxy automatically fails over to google_direct",
-                res["ok"] and res["provider"] == "google_direct" and res["text"] == "OK from backup",
-                f"got {res}",
+                "429 retries once with backoff then fails over to google_direct",
+                res["ok"]
+                and res["provider"] == "google_direct"
+                and res["text"] == "OK from backup"
+                and mock_post.call_count == 3
+                and mock_sleep.call_count == 1,
+                f"calls={mock_post.call_count}, sleeps={mock_sleep.call_count}, got {res}",
             )
+
+        # 6. Simulated 401 -> immediate failover (no retry) + 5-min cooldown skips dead primary
+        reset_provider_cooldowns()
+        with (
+            patch.dict(os.environ, fake_env, clear=False),
+            patch("api.gemini_service.httpx.Client") as mock_cli,
+            patch("api.gemini_service.time.sleep") as mock_sleep,
+        ):
+            mock_post = mock_cli.return_value.__enter__.return_value.post
+            mock_post.side_effect = [resp_401, resp_200, resp_200]
+            res1 = generate_text("first 401 call")
+            res2 = generate_text("second call during cooldown")
+            check(
+                "401 jumps straight to backup & cools down dead primary (3 total HTTP calls, 0 sleeps)",
+                res1["ok"]
+                and res1["provider"] == "google_direct"
+                and res2["ok"]
+                and res2["provider"] == "google_direct"
+                and mock_post.call_count == 3
+                and mock_sleep.call_count == 0,
+                f"calls={mock_post.call_count}, sleeps={mock_sleep.call_count}",
+            )
+        reset_provider_cooldowns()
 
     finally:
         cleanup_ws(ws_a)

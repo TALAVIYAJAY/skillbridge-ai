@@ -110,6 +110,21 @@ def get_dashboard_analytics() -> dict[str, Any]:
         """
     )
 
+    # Token & cost by provider (alumnx_proxy vs google_direct backup vs faq_cache)
+    provider_rows = fetch_all(
+        """
+        SELECT
+            COALESCE(NULLIF(provider, ''), 'unknown') AS provider,
+            COUNT(*) AS calls,
+            COALESCE(SUM(tokens_in), 0) AS tokens_in,
+            COALESCE(SUM(tokens_out), 0) AS tokens_out,
+            COALESCE(SUM(cost_usd), 0) AS cost_usd
+        FROM usage_logs
+        GROUP BY provider
+        ORDER BY cost_usd DESC, calls DESC
+        """
+    )
+
     # Resume analysis count (aggregated only — zero raw PII)
     resume_stats = fetch_one(
         """
@@ -239,6 +254,17 @@ def get_dashboard_analytics() -> dict[str, Any]:
                 "cost_usd": round(float(r["cost_usd"] or 0), 6),
             }
             for r in model_rows
+        ],
+        "usage_by_provider": [
+            {
+                "provider": str(r["provider"]),
+                "calls": int(r["calls"]),
+                "tokens_in": int(r["tokens_in"]),
+                "tokens_out": int(r["tokens_out"]),
+                "cost_usd": round(float(r["cost_usd"] or 0), 6),
+                "cost_inr": usd_to_inr(float(r["cost_usd"] or 0)),
+            }
+            for r in provider_rows
         ],
         "conversations": conversations_clean,
     }

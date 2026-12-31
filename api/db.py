@@ -85,6 +85,7 @@ def _init_schema_statements() -> list[str]:
             workspace_id TEXT NOT NULL,
             stage TEXT NOT NULL,
             model TEXT NOT NULL,
+            provider TEXT NOT NULL DEFAULT 'unknown',
             tokens_in INTEGER NOT NULL DEFAULT 0,
             tokens_out INTEGER NOT NULL DEFAULT 0,
             cost_usd DOUBLE PRECISION NOT NULL DEFAULT 0,
@@ -195,12 +196,16 @@ def ensure_schema() -> None:
         # Commit all CREATE TABLE / CREATE INDEX statements BEFORE optional ALTER TABLE
         # so a DuplicateColumn rollback on Postgres can never undo new tables!
         conn.commit()
-        try:
-            cur.execute("ALTER TABLE conversations ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0")
-            conn.commit()
-        except Exception:
-            if get_db_engine() == "postgres":
-                conn.rollback()
+        for col_sql in (
+            "ALTER TABLE conversations ADD COLUMN is_deleted INTEGER NOT NULL DEFAULT 0",
+            "ALTER TABLE usage_logs ADD COLUMN provider TEXT NOT NULL DEFAULT 'unknown'",
+        ):
+            try:
+                cur.execute(col_sql)
+                conn.commit()
+            except Exception:
+                if get_db_engine() == "postgres":
+                    conn.rollback()
         _SCHEMA_INITIALIZED = True
     finally:
         conn.close()

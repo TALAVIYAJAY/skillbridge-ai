@@ -143,6 +143,14 @@ export interface AnalyticsData {
     tokens_out: number;
     cost_usd: number;
   }[];
+  usage_by_provider?: {
+    provider: string;
+    calls: number;
+    tokens_in: number;
+    tokens_out: number;
+    cost_usd: number;
+    cost_inr: number;
+  }[];
   conversations: {
     id: string;
     full_id?: string;

@@ -91,13 +91,14 @@ def _log_usage(
     tokens_out: int,
     cost_usd: float,
     latency_ms: int,
+    provider: str = "unknown",
 ) -> None:
     execute(
         """
         INSERT INTO usage_logs (
-            conversation_id, message_id, workspace_id, stage, model,
+            conversation_id, message_id, workspace_id, stage, model, provider,
             tokens_in, tokens_out, cost_usd, latency_ms, created_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         """,
         (
             conversation_id,
@@ -105,6 +106,7 @@ def _log_usage(
             workspace_id,
             stage,
             model,
+            provider or "unknown",
             int(tokens_in),
             int(tokens_out),
             float(cost_usd),
@@ -422,6 +424,7 @@ def chat(
             conv_id, asst_msg_id, ws,
             stage="query_rewrite",
             model=rw_res["model"],
+            provider=rw_res.get("provider", "unknown"),
             tokens_in=rw_res["tokens_in"],
             tokens_out=rw_res["tokens_out"],
             cost_usd=rw_res["cost_usd"],
@@ -470,6 +473,7 @@ def chat(
                 conv_id, asst_msg_id, ws,
                 stage="kb_cache_hit",
                 model="faq-cache",
+                provider="faq_cache",
                 tokens_in=0,
                 tokens_out=0,
                 cost_usd=0.0,
@@ -482,6 +486,7 @@ def chat(
                     conv_id, asst_msg_id, ws,
                     stage="kb_embedding",
                     model=rag["embed_model"],
+                    provider=rag.get("embed_provider", "unknown"),
                     tokens_in=rag["embed_tokens"],
                     tokens_out=0,
                     cost_usd=rag["embed_cost_usd"],
@@ -516,6 +521,7 @@ def chat(
                         conv_id, asst_msg_id, ws,
                         stage="kb_answer",
                         model=gen["model"],
+                        provider=gen.get("provider", "unknown"),
                         tokens_in=gen["tokens_in"],
                         tokens_out=gen["tokens_out"],
                         cost_usd=gen["cost_usd"],
@@ -545,6 +551,7 @@ def chat(
             conv_id, asst_msg_id, ws,
             stage="sentiment_eval",
             model=sent["model"],
+            provider=sent.get("provider", "unknown"),
             tokens_in=sent["tokens_in"],
             tokens_out=sent["tokens_out"],
             cost_usd=sent["cost_usd"],
@@ -643,6 +650,7 @@ def chat(
                 conv_id, asst_msg_id, ws,
                 stage="history_summary",
                 model=s_res["model"],
+                provider=s_res.get("provider", "unknown"),
                 tokens_in=s_res["tokens_in"],
                 tokens_out=s_res["tokens_out"],
                 cost_usd=s_res["cost_usd"],
@@ -703,6 +711,7 @@ async def upload_resume(
             conv_id, asst_msg_id, ws,
             stage="resume_extraction",
             model=prof_res["model"],
+            provider=prof_res.get("provider", "unknown"),
             tokens_in=prof_res["tokens_in"],
             tokens_out=prof_res["tokens_out"],
             cost_usd=prof_res["cost_usd"],

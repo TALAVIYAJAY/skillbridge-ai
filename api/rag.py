@@ -5,7 +5,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Optional
 
-from api.gemini_service import embed_query, generate_json, generate_text
+from api.gemini_service import embed_query_with_meta, generate_json, generate_text
 from api.pricing import DEFAULT_EMBED_MODEL
 
 KB_PATH = Path(__file__).resolve().parent / "kb_data.json"
@@ -221,6 +221,7 @@ def rewrite_followup_with_llm(query: str, history: list[dict[str, str]]) -> dict
                 "rewritten": rw,
                 "used_llm": True,
                 "model": res["model"],
+                "provider": res.get("provider", "unknown"),
                 "tokens_in": res["tokens_in"],
                 "tokens_out": res["tokens_out"],
                 "cost_usd": res["cost_usd"],
@@ -255,22 +256,25 @@ def retrieve_kb_chunks(
     embed_tokens = 0
     embed_cost = 0.0
     embed_latency_ms = 0
+    embed_provider = "none"
     retrieval_mode = "hybrid_bm25_ngram_rrf"
 
     if use_dense:
         emb_store = load_kb_embeddings()
         if emb_store and emb_store.get("embeddings"):
             dims = int(emb_store.get("dims", 256))
-            q_vec, e_tok, e_cost, e_lat = embed_query(query, dims=dims)
+            e_res = embed_query_with_meta(query, dims=dims)
+            q_vec = e_res["vector"]
             if q_vec:
                 emb_map = emb_store["embeddings"]
                 dense_scores = [
                     _cosine_vec(q_vec, emb_map.get(c["id"], []))
                     for c in chunks
                 ]
-                embed_tokens = e_tok
-                embed_cost = e_cost
-                embed_latency_ms = e_lat
+                embed_tokens = e_res["tokens_in"]
+                embed_cost = e_res["cost_usd"]
+                embed_latency_ms = e_res["latency_ms"]
+                embed_provider = e_res["provider"]
                 retrieval_mode = "hybrid_bm25_dense_rrf"
 
     if not dense_scores:
@@ -329,6 +333,7 @@ def retrieve_kb_chunks(
         "max_bm25": round(max_bm25, 3),
         "max_sim": round(top_dense, 3),
         "embed_model": DEFAULT_EMBED_MODEL if retrieval_mode == "hybrid_bm25_dense_rrf" else "",
+        "embed_provider": embed_provider,
         "embed_tokens": embed_tokens,
         "embed_cost_usd": embed_cost,
         "embed_latency_ms": embed_latency_ms,
@@ -537,6 +542,7 @@ def summarize_history_chunk(
         return {
             "summary": res["text"].strip()[:1000],
             "model": res["model"],
+            "provider": res.get("provider", "unknown"),
             "tokens_in": res["tokens_in"],
             "tokens_out": res["tokens_out"],
             "cost_usd": res["cost_usd"],

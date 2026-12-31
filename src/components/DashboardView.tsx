@@ -307,6 +307,54 @@ export function DashboardView() {
               </div>
             </div>
 
+            {/* Cost Split by Provider (Alumnx Credit Key vs Personal Backup Key) */}
+            {data.usage_by_provider && data.usage_by_provider.length > 0 && (
+              <div className="rounded-2xl border border-[#e9edef] bg-white p-5 shadow-sm">
+                <h2 className="text-sm font-semibold text-[#111b21]">
+                  Cost by API Provider (Primary vs Backup Failover)
+                </h2>
+                <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  {data.usage_by_provider.map((p) => {
+                    const label =
+                      p.provider === "alumnx_proxy"
+                        ? "Alumnx Credit Key"
+                        : p.provider === "google_direct"
+                        ? "Personal Backup Key"
+                        : p.provider === "faq_cache"
+                        ? "FAQ Cache (0 tok)"
+                        : "Legacy / Unknown";
+                    const badgeClass =
+                      p.provider === "alumnx_proxy"
+                        ? "bg-emerald-50 text-emerald-700"
+                        : p.provider === "google_direct"
+                        ? "bg-amber-50 text-amber-800"
+                        : p.provider === "faq_cache"
+                        ? "bg-sky-50 text-sky-700"
+                        : "bg-slate-100 text-slate-600";
+                    return (
+                      <div
+                        key={p.provider}
+                        className="rounded-xl border border-[#e9edef] bg-[#fafbfc] p-3"
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${badgeClass}`}>
+                            {label}
+                          </span>
+                          <span className="text-[10px] text-[#667781]">{p.calls} calls</span>
+                        </div>
+                        <div className="mt-2 text-lg font-bold text-[#111b21]">
+                          {formatCost(p.cost_usd)}
+                        </div>
+                        <div className="text-[10.5px] text-[#667781]">
+                          ₹{p.cost_inr.toFixed(4)} • {p.tokens_in} in / {p.tokens_out} out
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
             {/* Conversation-level Analytics (Click any row to open full Inspector!) */}
             <div className="rounded-2xl border border-[#e9edef] bg-white p-5 shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">

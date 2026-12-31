@@ -9,6 +9,7 @@ Provider order:
 
 import json
 import os
+import random
 import re
 import time
 from typing import Any, Optional
@@ -28,6 +29,30 @@ from api.pricing import (
 load_dotenv()
 
 _GOOGLE_DEFAULT_BASE = "https://generativelanguage.googleapis.com"
+_TRANSIENT_HTTP_CODES = {429, 500, 502, 503, 504}
+_AUTH_ERROR_CODES = {401, 403}
+_COOLDOWN_SECONDS = 300.0  # 5-min in-memory circuit breaker on 401/403
+_PROVIDER_COOLDOWN_UNTIL: dict[str, float] = {}
+
+
+def reset_provider_cooldowns() -> None:
+    """Clear in-memory circuit-breaker cooldowns (useful for tests)."""
+    _PROVIDER_COOLDOWN_UNTIL.clear()
+
+
+def _is_cooling_down(provider_name: str) -> bool:
+    until = _PROVIDER_COOLDOWN_UNTIL.get(provider_name, 0.0)
+    return time.monotonic() < until
+
+
+def _mark_cooldown(provider_name: str, seconds: float = _COOLDOWN_SECONDS) -> None:
+    _PROVIDER_COOLDOWN_UNTIL[provider_name] = time.monotonic() + seconds
+
+
+def _jitter_backoff_sleep(attempt: int) -> None:
+    # attempt 0 -> ~0.35s - 0.75s (short cap to keep live chat snappy)
+    base = 0.35 * (2 ** attempt)
+    time.sleep(min(0.9, base + random.uniform(0.05, 0.25)))
 
 
 def _get_alumnx_key() -> str:
@@ -57,7 +82,7 @@ def is_gemini_configured() -> bool:
 
 def _provider_chain(preferred_model: Optional[str] = None) -> list[dict[str, Any]]:
     chain: list[dict[str, Any]] = []
-    if is_alumnx_proxy_configured():
+    if is_alumnx_proxy_configured() and not _is_cooling_down("alumnx_proxy"):
         models = []
         if preferred_model and preferred_model in ALUMNX_CHAT_MODELS:
             models.append(preferred_model)
@@ -70,7 +95,7 @@ def _provider_chain(preferred_model: Optional[str] = None) -> list[dict[str, Any
             "api_key": _get_alumnx_key(),
             "models": models,
         })
-    if is_google_backup_configured():
+    if is_google_backup_configured() and not _is_cooling_down("google_direct"):
         models = []
         if preferred_model and preferred_model in GOOGLE_CHAT_MODELS:
             models.append(preferred_model)
@@ -127,50 +152,67 @@ def generate_text(
             base = provider["base_url"]
             key = provider["api_key"]
             pname = provider["name"]
+            skip_provider = False
             for model in provider["models"]:
+                if skip_provider:
+                    break
                 url = f"{base}/v1beta/models/{model}:generateContent"
                 headers = {"Content-Type": "application/json", "x-goog-api-key": key}
-                try:
-                    resp = client.post(url, params={"key": key}, json=payload, headers=headers)
-                    if resp.status_code != 200:
-                        last_err = f"{pname}/{model} HTTP {resp.status_code}"
-                        # On auth/budget exhaustion (401/403/429), jump straight to next provider
-                        if resp.status_code in (401, 403, 429):
+                for attempt in range(2):  # 1 initial + 1 quick jitter retry on transient errors
+                    try:
+                        resp = client.post(url, params={"key": key}, json=payload, headers=headers)
+                        if resp.status_code != 200:
+                            last_err = f"{pname}/{model} HTTP {resp.status_code}"
+                            # Auth / budget exhausted: activate 5-min cooldown & jump straight to backup
+                            if resp.status_code in _AUTH_ERROR_CODES:
+                                _mark_cooldown(pname)
+                                skip_provider = True
+                                break
+                            # Rate limit / transient 5xx: 1 short retry with jitter, then fail over
+                            if resp.status_code in _TRANSIENT_HTTP_CODES:
+                                if attempt == 0:
+                                    _jitter_backoff_sleep(attempt)
+                                    continue
+                                if resp.status_code == 429:
+                                    skip_provider = True
+                                break
                             break
-                        continue
-                    data = resp.json()
-                    candidates = data.get("candidates") or []
-                    if not candidates:
-                        last_err = f"{pname}/{model} empty candidates"
-                        continue
-                    parts = (candidates[0].get("content") or {}).get("parts") or []
-                    text = "\n".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
-                    if not text:
-                        last_err = f"{pname}/{model} empty text"
-                        continue
+                        data = resp.json()
+                        candidates = data.get("candidates") or []
+                        if not candidates:
+                            last_err = f"{pname}/{model} empty candidates"
+                            break
+                        parts = (candidates[0].get("content") or {}).get("parts") or []
+                        text = "\n".join(p.get("text", "") for p in parts if isinstance(p, dict)).strip()
+                        if not text:
+                            last_err = f"{pname}/{model} empty text"
+                            break
 
-                    usage = data.get("usageMetadata") or {}
-                    tokens_in = int(
-                        usage.get("promptTokenCount")
-                        or estimate_tokens(system_instruction + "\n" + prompt)
-                    )
-                    cand_out = int(usage.get("candidatesTokenCount") or 0)
-                    thoughts_out = int(usage.get("thoughtsTokenCount") or 0)
-                    tokens_out = (cand_out + thoughts_out) or estimate_tokens(text)
-                    elapsed_ms = int((time.perf_counter() - start) * 1000)
-                    return {
-                        "ok": True,
-                        "text": text,
-                        "model": model,
-                        "provider": pname,
-                        "tokens_in": tokens_in,
-                        "tokens_out": tokens_out,
-                        "cost_usd": calculate_cost_usd(model, tokens_in, tokens_out),
-                        "latency_ms": elapsed_ms,
-                    }
-                except Exception as exc:
-                    last_err = f"{pname}/{model} {type(exc).__name__}"
-                    continue
+                        usage = data.get("usageMetadata") or {}
+                        tokens_in = int(
+                            usage.get("promptTokenCount")
+                            or estimate_tokens(system_instruction + "\n" + prompt)
+                        )
+                        cand_out = int(usage.get("candidatesTokenCount") or 0)
+                        thoughts_out = int(usage.get("thoughtsTokenCount") or 0)
+                        tokens_out = (cand_out + thoughts_out) or estimate_tokens(text)
+                        elapsed_ms = int((time.perf_counter() - start) * 1000)
+                        return {
+                            "ok": True,
+                            "text": text,
+                            "model": model,
+                            "provider": pname,
+                            "tokens_in": tokens_in,
+                            "tokens_out": tokens_out,
+                            "cost_usd": calculate_cost_usd(model, tokens_in, tokens_out),
+                            "latency_ms": elapsed_ms,
+                        }
+                    except Exception as exc:
+                        last_err = f"{pname}/{model} {type(exc).__name__}"
+                        if attempt == 0:
+                            _jitter_backoff_sleep(attempt)
+                            continue
+                        break
 
     elapsed_ms = int((time.perf_counter() - start) * 1000)
     return {
@@ -217,15 +259,15 @@ def generate_json(
     return {**res, "ok": False, "data": None, "error": "Failed to parse JSON"}
 
 
-def embed_query(
+def embed_query_with_meta(
     text: str,
     dims: int = DEFAULT_EMBED_DIMS,
     timeout: float = 10.0,
-) -> tuple[Optional[list[float]], int, float, int]:
-    """Embed a single short user query via gemini-embedding-001 with Primary -> Backup failover."""
+) -> dict[str, Any]:
+    """Embed a single short user query via gemini-embedding-001 with retry + failover metadata."""
     chain = _provider_chain()
     if not chain or not (text or "").strip():
-        return None, 0, 0.0, 0
+        return {"vector": None, "tokens_in": 0, "cost_usd": 0.0, "latency_ms": 0, "provider": "none"}
 
     payload = {
         "model": f"models/{DEFAULT_EMBED_MODEL}",
@@ -238,21 +280,54 @@ def embed_query(
         for provider in chain:
             base = provider["base_url"]
             key = provider["api_key"]
+            pname = provider["name"]
             url = f"{base}/v1beta/models/{DEFAULT_EMBED_MODEL}:embedContent"
             headers = {"Content-Type": "application/json", "x-goog-api-key": key}
-            try:
-                resp = client.post(url, params={"key": key}, json=payload, headers=headers)
-                if resp.status_code != 200:
-                    continue
-                data = resp.json()
-                vals = (data.get("embedding") or {}).get("values")
-                if not vals or len(vals) != dims:
-                    continue
-                tokens_in = estimate_tokens(text)
-                cost = calculate_cost_usd(DEFAULT_EMBED_MODEL, tokens_in, 0)
-                elapsed_ms = int((time.perf_counter() - start) * 1000)
-                return list(vals), tokens_in, cost, elapsed_ms
-            except Exception:
-                continue
+            for attempt in range(2):
+                try:
+                    resp = client.post(url, params={"key": key}, json=payload, headers=headers)
+                    if resp.status_code != 200:
+                        if resp.status_code in _AUTH_ERROR_CODES:
+                            _mark_cooldown(pname)
+                            break
+                        if resp.status_code in _TRANSIENT_HTTP_CODES and attempt == 0:
+                            _jitter_backoff_sleep(attempt)
+                            continue
+                        break
+                    data = resp.json()
+                    vals = (data.get("embedding") or {}).get("values")
+                    if not vals or len(vals) != dims:
+                        break
+                    tokens_in = estimate_tokens(text)
+                    cost = calculate_cost_usd(DEFAULT_EMBED_MODEL, tokens_in, 0)
+                    elapsed_ms = int((time.perf_counter() - start) * 1000)
+                    return {
+                        "vector": list(vals),
+                        "tokens_in": tokens_in,
+                        "cost_usd": cost,
+                        "latency_ms": elapsed_ms,
+                        "provider": pname,
+                    }
+                except Exception:
+                    if attempt == 0:
+                        _jitter_backoff_sleep(attempt)
+                        continue
+                    break
 
-    return None, 0, 0.0, int((time.perf_counter() - start) * 1000)
+    return {
+        "vector": None,
+        "tokens_in": 0,
+        "cost_usd": 0.0,
+        "latency_ms": int((time.perf_counter() - start) * 1000),
+        "provider": "none",
+    }
+
+
+def embed_query(
+    text: str,
+    dims: int = DEFAULT_EMBED_DIMS,
+    timeout: float = 10.0,
+) -> tuple[Optional[list[float]], int, float, int]:
+    """Backward-compatible wrapper returning (vector, tokens_in, cost_usd, latency_ms)."""
+    res = embed_query_with_meta(text, dims=dims, timeout=timeout)
+    return res["vector"], res["tokens_in"], res["cost_usd"], res["latency_ms"]

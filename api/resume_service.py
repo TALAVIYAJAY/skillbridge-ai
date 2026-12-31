@@ -191,6 +191,7 @@ def extract_resume_profile(resume_text: str) -> dict[str, Any]:
                     "search_keywords": kws or (roles[:2] if roles else ["AI Engineer"]),
                 },
                 "model": res["model"],
+                "provider": res.get("provider", "unknown"),
                 "tokens_in": res["tokens_in"],
                 "tokens_out": res["tokens_out"],
                 "cost_usd": res["cost_usd"],
