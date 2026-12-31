@@ -187,7 +187,7 @@ export function EvalsHealthView({
             <div className="flex items-center justify-between text-sm font-semibold text-[#111b21]">
               <span className="inline-flex items-center gap-2">
                 <Coins className="h-4 w-4 text-amber-600" />
-                Budget Reconciliation (₹50 / $0.55)
+                Alumnx API Credit (₹50 / $0.55)
               </span>
               {budget?.actual_proxy_usage && (
                 <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
@@ -195,36 +195,40 @@ export function EvalsHealthView({
                 </span>
               )}
             </div>
-            <div className="mt-3 grid grid-cols-2 gap-3 text-xs">
-              <div className="rounded-lg bg-[#f8fafc] p-3">
-                <div className="text-[#667781]">Our Tracked Sum</div>
-                <div className="mt-1 text-base font-bold text-[#111b21]">
-                  {formatCost(budget?.calculated_usd || 0)}
-                </div>
-                <div className="text-[10.5px] text-[#667781]">
-                  ₹{(budget?.calculated_inr || 0).toFixed(4)} · current DB chats
-                </div>
-              </div>
-              <div className="rounded-lg bg-[#f8fafc] p-3">
-                <div className="text-[#667781]">Alumnx Proxy Actual</div>
-                <div className="mt-1 text-base font-bold text-[#008069]">
-                  {actualSpentRaw !== null && !Number.isNaN(actualSpentRaw)
-                    ? formatCost(actualSpentRaw)
-                    : "See /v1/usage"}
-                </div>
-                <div className="text-[10.5px] text-[#667781]">
-                  {budget?.actual_proxy_usage
-                    ? `${String(budget.actual_proxy_usage.requests ?? 0)} all-time calls · ${formatCost(Number(budget.actual_proxy_usage.remaining_usd ?? 0))} left`
-                    : "Cap: $0.55 (₹50)"}
-                </div>
-              </div>
-            </div>
-            <div className="mt-3 h-2 w-full overflow-hidden rounded-full bg-[#e9edef]">
-              <div
-                className="h-full rounded-full bg-[#008069] transition-all"
-                style={{ width: `${pctUsed}%` }}
-              />
-            </div>
+            {(() => {
+              const rem =
+                budget?.actual_proxy_usage?.remaining_usd !== undefined
+                  ? Number(budget.actual_proxy_usage.remaining_usd)
+                  : budget
+                  ? Math.max(0, budget.budget_cap_usd - (actualSpentRaw ?? budget.calculated_usd))
+                  : 0.55;
+              const pctLeft = budget
+                ? Math.min(100, Math.max(0, Math.round((rem / budget.budget_cap_usd) * 100)))
+                : 100;
+              return (
+                <>
+                  <div className="mt-3 flex items-baseline gap-2">
+                    <span className="text-2xl font-bold text-[#008069]">
+                      {formatCost(rem)} left
+                    </span>
+                    <span className="text-xs font-medium text-[#667781]">
+                      ({pctLeft}% remaining)
+                    </span>
+                  </div>
+                  <div className="mt-2.5 h-2.5 w-full overflow-hidden rounded-full bg-[#e9edef]">
+                    <div
+                      className="h-full rounded-full bg-[#008069] transition-all"
+                      style={{ width: `${pctUsed}%` }}
+                    />
+                  </div>
+                  <div className="mt-2 text-[11px] text-[#667781]">
+                    {budget?.actual_proxy_usage
+                      ? `Key lifetime spend: ${formatCost(actualSpentRaw ?? 0)} (${String(budget.actual_proxy_usage.requests ?? 0)} calls, incl. evals/tests) · Active DB chats: ${formatCost(budget.calculated_usd)}`
+                      : `Active DB chats: ${formatCost(budget?.calculated_usd || 0)} (₹${(budget?.calculated_inr || 0).toFixed(4)})`}
+                  </div>
+                </>
+              );
+            })()}
           </div>
 
           <div className="rounded-2xl border border-[#e9edef] bg-white p-4 shadow-sm">
