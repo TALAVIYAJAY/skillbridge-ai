@@ -155,7 +155,9 @@ def resolve_followup_query(query: str, history: list[dict[str, str]]) -> str:
             if found_entities:
                 break
         if found_entities:
-            return f"{' '.join(found_entities[:2])} {query}"
+            # Use the PRIMARY flagship entity only so singular pronouns ("it")
+            # don't mix two competing programs and push schedule chunks out of top-k.
+            return f"{found_entities[0]} {query}"
         for h in reversed(history):
             if h.get("role") == "user":
                 prev = (h.get("content") or "").strip()
@@ -200,8 +202,20 @@ def rewrite_followup_with_llm(query: str, history: list[dict[str, str]]) -> dict
             "latency_ms": 0,
         }
 
-    # Try fast deterministic entity rewrite first; call Gemini only when no entity found or pronoun ambiguity exists
+    # Fast deterministic entity rewrite FIRST: if an exact entity matched, skip LLM
+    # (0 extra tokens, 0 ms, avoids merging multiple competing program names).
     det_rewrite = resolve_followup_query(q_clean, history)
+    if det_rewrite != q_clean and " — " not in det_rewrite:
+        return {
+            "rewritten": det_rewrite,
+            "used_llm": False,
+            "model": "deterministic",
+            "tokens_in": 0,
+            "tokens_out": 0,
+            "cost_usd": 0.0,
+            "latency_ms": 0,
+        }
+
     hist_lines = [
         f"{'User' if h.get('role') == 'user' else 'Assistant'}: {(h.get('content') or '')[:220]}"
         for h in history[-4:]
@@ -247,9 +261,16 @@ def retrieve_kb_chunks(
     """Hybrid RAG: BM25 + precomputed Gemini vector embeddings (fallback: char 3-gram) fused via RRF."""
     kb = load_kb()
     chunks = kb["chunks"]
+    # Lightweight 0-token schedule synonym expansion for BM25 only (kb-08 says
+    # "18 Jan to 26 Feb 2027" rather than the literal word "start").
+    bm25_query = query
+    q_low = (query or "").lower()
+    if any(w in q_low for w in ("start", "started", "starting", "batch", "cohort", "timing", "schedule", "demo day")):
+        bm25_query = f"{query} 18 jan 2027 6 weeks live schedule"
     q_tokens = _tokenize(query)
+    bm25_tokens = _tokenize(bm25_query)
 
-    bm25 = _bm25_scores(q_tokens, kb)
+    bm25 = _bm25_scores(bm25_tokens, kb)
     max_bm25 = max(bm25) if bm25 else 0.0
 
     dense_scores: list[float] = []

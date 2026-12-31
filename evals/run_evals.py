@@ -92,6 +92,32 @@ def main():
         f"sections={[c['section'] for c in fu_res['chunks']]}",
     )
 
+    # 3b. Regression test: multi-program reply -> "When does it start?" MUST retrieve kb-08 (18 Jan 2027)
+    multi_history = [
+        {"role": "user", "content": "What programs does Alumnx offer and what are the fees?"},
+        {
+            "role": "assistant",
+            "content": (
+                "Alumnx AI Labs offers three main programs:\n"
+                "- AI FDE Accelerator (Standard): ₹20,060 (incl. GST)\n"
+                "- AI FDE Accelerator with Placement Support: ₹25,000 (incl. GST)\n"
+                "- Personalised AI Mentorship: ₹1,25,000 (incl. GST)"
+            ),
+        },
+    ]
+    multi_rw = resolve_followup_query("When does it start?", multi_history)
+    multi_rag = retrieve_kb_chunks(multi_rw, top_k=5, use_dense=False)
+    check(
+        "Multi-program follow-up picks single primary entity (no Mentorship mix)",
+        "AI FDE Accelerator" in multi_rw and "Personalised AI Mentorship" not in multi_rw,
+        f"got {multi_rw}",
+    )
+    check(
+        "Multi-program follow-up 'When does it start?' retrieves kb-08 (18 Jan 2027)",
+        multi_rag["grounded"] and any(c["id"] == "kb-08" for c in multi_rag["chunks"]),
+        f"chunks={[(c['id'], c['section']) for c in multi_rag['chunks']]}",
+    )
+
     # 4. Out-of-KB refusal checks
     refusal_cases = [
         "What is the weather in Mumbai today?",
