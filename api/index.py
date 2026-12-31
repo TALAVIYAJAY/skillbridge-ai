@@ -962,6 +962,26 @@ def create_escalation(
     return {"ok": True, "status": "open", "summary": s_res["summary"]}
 
 
+@app.get("/api/py/escalations/mine")
+def my_escalations(x_workspace_id: Optional[str] = Header(default=None)) -> dict:
+    """Return callback requests submitted from THIS browser workspace only."""
+    ws = _safe_workspace(x_workspace_id)
+    rows = fetch_all(
+        """
+        SELECT e.id, e.conversation_id, e.reason, e.contact_name, e.contact_channel,
+               e.summary_text, e.status, e.created_at, e.updated_at,
+               c.title AS chat_title
+        FROM escalations e
+        LEFT JOIN conversations c ON c.id = e.conversation_id
+        WHERE e.workspace_id = ?
+        ORDER BY e.created_at DESC
+        LIMIT 30
+        """,
+        (ws,),
+    )
+    return {"escalations": rows}
+
+
 @app.get("/api/py/analytics/evals")
 def analytics_evals() -> dict:
     return get_evals_and_observability()

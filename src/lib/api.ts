@@ -175,6 +175,27 @@ export async function createEscalation(payload: {
   return res.json();
 }
 
+export async function fetchMyEscalations(): Promise<{
+  escalations: {
+    id: number;
+    conversation_id: string;
+    chat_title?: string;
+    reason: string;
+    contact_name?: string;
+    contact_channel?: string;
+    summary_text?: string;
+    status: "open" | "resolved";
+    created_at: string;
+  }[];
+}> {
+  const res = await fetch("/api/py/escalations/mine", {
+    cache: "no-store",
+    headers: headers(),
+  });
+  if (!res.ok) throw new Error("Failed to load callback history");
+  return res.json();
+}
+
 export async function fetchBudgetStatus() {
   const res = await fetch("/api/py/budget", { cache: "no-store" });
   if (!res.ok) throw new Error("Failed to load budget");

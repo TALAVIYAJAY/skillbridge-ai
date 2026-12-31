@@ -26,6 +26,7 @@ import {
   createEscalation,
   deleteConversation,
   fetchKbChunk,
+  fetchMyEscalations,
   formatCost,
   formatTime,
   getConversation,
@@ -125,12 +126,37 @@ export function ChatView() {
   const [escBusy, setEscBusy] = useState(false);
   const [escDone, setEscDone] = useState(false);
   const [promptsOpen, setPromptsOpen] = useState(false);
+  const [pendingUserText, setPendingUserText] = useState<string | null>(null);
+  const [callbacksOpen, setCallbacksOpen] = useState(false);
+  const [myCallbacks, setMyCallbacks] = useState<
+    {
+      id: number;
+      conversation_id: string;
+      chat_title?: string;
+      reason: string;
+      contact_name?: string;
+      contact_channel?: string;
+      summary_text?: string;
+      status: "open" | "resolved";
+      created_at: string;
+    }[]
+  >([]);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
 
+  async function refreshMyCallbacks() {
+    try {
+      const res = await fetchMyEscalations();
+      setMyCallbacks(res.escalations || []);
+    } catch {
+      // ignore cleanly
+    }
+  }
+
   useEffect(() => {
     const savedId = getSavedActiveChatId();
+    void refreshMyCallbacks();
     if (savedId) {
       // Restore saved chat immediately in parallel with sidebar list (no New Chat flash!)
       setLoadingChat(true);
@@ -228,6 +254,7 @@ export function ChatView() {
     setError("");
     if (!textOverride) setInput("");
     setSending(true);
+    setPendingUserText(text);
     try {
       const res = await sendChatMessage(text, activeId);
       setActiveId(res.conversation_id);
@@ -237,6 +264,7 @@ export function ChatView() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to send message.");
     } finally {
+      setPendingUserText(null);
       setSending(false);
     }
   }
@@ -247,6 +275,7 @@ export function ChatView() {
     if (!file) return;
     setError("");
     setUploading(true);
+    setPendingUserText(`Uploaded resume: ${file.name}`);
     try {
       const res = await uploadResume(file, activeId);
       setActiveId(res.conversation_id);
@@ -256,6 +285,7 @@ export function ChatView() {
     } catch (err) {
       setError(err instanceof Error ? err.message : "Resume upload failed.");
     } finally {
+      setPendingUserText(null);
       setUploading(false);
     }
   }
@@ -281,6 +311,7 @@ export function ChatView() {
         contact_name: escName.trim(),
         contact_channel: escChannel.trim(),
       });
+      await refreshMyCallbacks();
       setEscDone(true);
       setTimeout(() => {
         setEscalateOpen(false);
@@ -332,7 +363,23 @@ export function ChatView() {
         }`}
       >
         <div className="relative flex h-14 items-center justify-between border-b border-[#e9edef] bg-[#f0f2f5] px-3">
-          <div className="text-sm font-semibold text-[#111b21]">Chats</div>
+          <div className="flex items-center gap-2">
+            <div className="text-sm font-semibold text-[#111b21]">Chats</div>
+            {myCallbacks.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  void refreshMyCallbacks();
+                  setCallbacksOpen(true);
+                }}
+                className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-800 ring-1 ring-amber-200 transition hover:bg-amber-100"
+                title="View callback requests from this browser"
+              >
+                <PhoneCall className="h-2.5 w-2.5" />
+                {myCallbacks.length}
+              </button>
+            )}
+          </div>
           <div className="flex items-center gap-1">
             <button
               type="button"
@@ -548,7 +595,7 @@ export function ChatView() {
               <Loader2 className="mr-2 h-4 w-4 animate-spin" />
               Loading messages...
             </div>
-          ) : messages.length === 0 ? (
+          ) : messages.length === 0 && !sending && !uploading ? (
             <div className="mx-auto flex h-full max-w-xl flex-col items-center justify-center text-center">
               <div className="rounded-2xl border border-[#e9edef] bg-white px-6 py-5 shadow-sm">
                 <div className="mx-auto mb-2 flex h-11 w-11 items-center justify-center rounded-full bg-[#d9fdd3] text-[#008069]">
@@ -791,12 +838,21 @@ export function ChatView() {
               })}
 
               {(sending || uploading) && (
-                <div className="flex justify-start">
-                  <div className="inline-flex items-center gap-2 rounded-xl rounded-tl-none border border-[#e9edef] bg-white px-4 py-2.5 text-xs text-[#54656f] shadow-sm">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin text-[#008069]" />
-                    {uploading ? "Analyzing resume..." : "Thinking..."}
+                <>
+                  {pendingUserText && (
+                    <div className="flex justify-end">
+                      <div className="max-w-[90%] rounded-xl rounded-tr-none bg-[#d9fdd3] px-3.5 py-2 text-[13px] text-[#111b21] shadow-sm sm:max-w-[80%]">
+                        {pendingUserText}
+                      </div>
+                    </div>
+                  )}
+                  <div className="flex justify-start">
+                    <div className="inline-flex items-center gap-2 rounded-xl rounded-tl-none border border-[#e9edef] bg-white px-4 py-2.5 text-xs text-[#54656f] shadow-sm">
+                      <Loader2 className="h-3.5 w-3.5 animate-spin text-[#008069]" />
+                      {uploading ? "Analyzing resume & matching jobs..." : "Thinking..."}
+                    </div>
                   </div>
-                </div>
+                </>
               )}
               <div ref={endRef} />
             </div>
@@ -999,6 +1055,85 @@ export function ChatView() {
               </div>
             )}
           </form>
+        </div>
+      )}
+
+      {/* My Callback History Modal (per browser workspace_id) */}
+      {callbacksOpen && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+          onClick={() => setCallbacksOpen(false)}
+        >
+          <div
+            className="w-full max-w-md rounded-2xl bg-white p-5 shadow-xl"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between border-b border-[#e9edef] pb-3">
+              <div className="inline-flex items-center gap-2 text-sm font-semibold text-[#111b21]">
+                <PhoneCall className="h-4 w-4 text-[#008069]" />
+                Your Callback Requests ({myCallbacks.length})
+              </div>
+              <button
+                type="button"
+                onClick={() => setCallbacksOpen(false)}
+                className="rounded-full p-1 text-[#54656f] hover:bg-[#f0f2f5]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            <div className="mt-3 max-h-[60vh] space-y-2.5 overflow-y-auto pr-1">
+              {myCallbacks.length === 0 ? (
+                <div className="py-6 text-center text-xs text-[#667781]">
+                  No callback requests submitted from this browser yet.
+                </div>
+              ) : (
+                myCallbacks.map((cb) => (
+                  <div
+                    key={cb.id}
+                    className="rounded-xl border border-[#e9edef] bg-[#fafbfc] p-3 text-xs"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span
+                        className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
+                          cb.status === "resolved"
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-amber-100 text-amber-800"
+                        }`}
+                      >
+                        {cb.status === "resolved" ? "Resolved" : "Open"}
+                      </span>
+                      <span className="text-[10.5px] text-[#667781]">
+                        {formatChatTimestamp(cb.created_at)}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 font-medium text-[#111b21]">{cb.reason}</div>
+                    {cb.summary_text && (
+                      <div className="mt-1 text-[11px] leading-relaxed text-[#54656f]">
+                        {cb.summary_text}
+                      </div>
+                    )}
+                    <div className="mt-2 flex items-center justify-between text-[10.5px]">
+                      <span className="truncate text-[#667781]">
+                        {cb.chat_title || "Chat"}
+                      </span>
+                      {conversations.some((c) => c.id === cb.conversation_id) && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCallbacksOpen(false);
+                            void openConversation(cb.conversation_id);
+                          }}
+                          className="shrink-0 font-semibold text-[#008069] hover:underline"
+                        >
+                          Open chat →
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
         </div>
       )}
 

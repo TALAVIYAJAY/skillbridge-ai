@@ -27,8 +27,10 @@ type MobilePane = "sessions" | "chats" | "detail";
 
 export function SessionInspector({
   initialChatId,
+  initialWorkspaceId,
 }: {
   initialChatId?: string | null;
+  initialWorkspaceId?: string | null;
 }) {
   const [sessions, setSessions] = useState<AdminSession[]>([]);
   const [selectedWs, setSelectedWs] = useState<string | null>(null);
@@ -59,6 +61,15 @@ export function SessionInspector({
             setSelectedWs(owner.workspace_id);
             setSelectedChatId(initialChatId);
             setMobilePane("detail");
+            return;
+          }
+        }
+        if (initialWorkspaceId) {
+          const target = res.sessions.find((s) => s.workspace_id === initialWorkspaceId);
+          if (target) {
+            setSelectedWs(target.workspace_id);
+            setSelectedChatId(target.chats[0]?.id || null);
+            setMobilePane("chats");
             return;
           }
         }

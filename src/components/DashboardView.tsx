@@ -27,8 +27,8 @@ import {
   ShieldCheck,
   UserCheck,
 } from "lucide-react";
-import { fetchAnalytics, formatCost } from "@/lib/api";
-import type { AnalyticsData } from "@/types/app";
+import { fetchAdminSessions, fetchAnalytics, formatCost } from "@/lib/api";
+import type { AdminSession, AnalyticsData } from "@/types/app";
 import { EvalsHealthView } from "./EvalsHealthView";
 import { SessionInspector } from "./SessionInspector";
 
@@ -44,6 +44,8 @@ export function DashboardView() {
   const [error, setError] = useState("");
   const [activeTab, setActiveTab] = useState<"overview" | "inspector" | "evals">("overview");
   const [inspectChatId, setInspectChatId] = useState<string | null>(null);
+  const [inspectWorkspaceId, setInspectWorkspaceId] = useState<string | null>(null);
+  const [sessionsList, setSessionsList] = useState<AdminSession[]>([]);
   const [health, setHealth] = useState<{
     db?: { engine?: string; connected?: boolean };
     kb?: { pages?: number; chunks?: number; embeddings_loaded?: boolean; embedding_model?: string; embedding_dims?: number };
@@ -55,11 +57,13 @@ export function DashboardView() {
     setLoading(true);
     setError("");
     try {
-      const [res, hRes] = await Promise.all([
+      const [res, sRes, hRes] = await Promise.all([
         fetchAnalytics(),
+        fetchAdminSessions().catch(() => ({ total_sessions: 0, sessions: [] })),
         fetch("/api/py/health", { cache: "no-store" }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
       ]);
       setData(res);
+      setSessionsList(sRes.sessions || []);
       if (hRes) setHealth(hRes);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to load analytics");
@@ -72,8 +76,9 @@ export function DashboardView() {
     load();
   }, []);
 
-  function openInInspector(fullId?: string) {
+  function openInInspector(fullId?: string, workspaceId?: string) {
     setInspectChatId(fullId || null);
+    setInspectWorkspaceId(workspaceId || null);
     setActiveTab("inspector");
   }
 
@@ -172,7 +177,10 @@ export function DashboardView() {
       </div>
 
       {activeTab === "inspector" ? (
-        <SessionInspector initialChatId={inspectChatId} />
+        <SessionInspector
+          initialChatId={inspectChatId}
+          initialWorkspaceId={inspectWorkspaceId}
+        />
       ) : activeTab === "evals" ? (
         <EvalsHealthView onInspectChat={(id) => openInInspector(id)} />
       ) : (
@@ -355,13 +363,16 @@ export function DashboardView() {
               </div>
             )}
 
-            {/* Conversation-level Analytics (Click any row to open full Inspector!) */}
+            {/* Unique Browser Sessions (max 5 rows visible, scrollable; click to open in Inspector) */}
             <div className="rounded-2xl border border-[#e9edef] bg-white p-5 shadow-sm">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div>
                   <h2 className="text-sm font-semibold text-[#111b21]">
-                    Conversations
+                    Browser Sessions ({sessionsList.length})
                   </h2>
+                  <p className="text-[11px] text-[#667781]">
+                    One row per unique browser ID — scroll to view more, click to inspect its chats.
+                  </p>
                 </div>
                 <button
                   type="button"
@@ -371,67 +382,54 @@ export function DashboardView() {
                   Open full inspector →
                 </button>
               </div>
-              {data.conversations.length === 0 ? (
+              {sessionsList.length === 0 ? (
                 <div className="py-8 text-center text-xs text-[#667781]">
-                  No conversations yet.
+                  No browser sessions yet.
                 </div>
               ) : (
-                <div className="mt-3 overflow-x-auto">
+                <div className="mt-3 max-h-[250px] overflow-x-auto overflow-y-auto rounded-lg border border-[#f0f2f5]">
                   <table className="w-full text-left text-xs">
-                    <thead>
+                    <thead className="sticky top-0 bg-white">
                       <tr className="border-b border-[#e9edef] text-[#54656f]">
-                        <th className="py-2 pr-3 font-semibold">Visitor</th>
-                        <th className="py-2 pr-3 font-semibold">Topic</th>
+                        <th className="py-2 pl-2 pr-3 font-semibold">Visitor</th>
+                        <th className="py-2 pr-3 font-semibold">Browser ID</th>
+                        <th className="py-2 pr-3 font-semibold">Chats</th>
                         <th className="py-2 pr-3 font-semibold">Msgs</th>
                         <th className="py-2 pr-3 font-semibold">Tokens (In/Out)</th>
-                        <th className="py-2 pr-3 font-semibold">Est. Cost</th>
-                        <th className="py-2 pr-3 font-semibold">Sentiment</th>
-                        <th className="py-2 pr-3 font-semibold">Source</th>
-                        <th className="py-2 font-semibold">Status</th>
+                        <th className="py-2 pr-3 font-semibold">Total Cost</th>
+                        <th className="py-2 pr-3 font-semibold">Resumes</th>
+                        <th className="py-2 pr-2 font-semibold">Status</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#f0f2f5]">
-                      {data.conversations.map((c) => (
+                      {sessionsList.map((s) => (
                         <tr
-                          key={c.full_id || c.id}
-                          onClick={() => openInInspector(c.full_id)}
+                          key={s.workspace_id}
+                          onClick={() => openInInspector(undefined, s.workspace_id)}
                           className="cursor-pointer transition hover:bg-[#f0fdf4]"
                         >
-                          <td className="py-2 pr-3 font-mono text-[11px] text-[#54656f]">
-                            {c.workspace_short || c.id}
+                          <td className="py-2.5 pl-2 pr-3 font-semibold text-[#111b21]">
+                            {s.label}
                           </td>
-                          <td className="py-2 pr-3 font-medium text-[#111b21]">{c.title}</td>
-                          <td className="py-2 pr-3">{c.message_count}</td>
-                          <td className="py-2 pr-3 text-[#54656f]">
-                            {c.tokens_in} / {c.tokens_out}
+                          <td className="py-2.5 pr-3 font-mono text-[11px] text-[#54656f]">
+                            {s.short_id}
                           </td>
-                          <td className="py-2 pr-3 font-semibold text-[#008069]">
-                            {formatCost(c.cost_usd)}
+                          <td className="py-2.5 pr-3">{s.total_chats}</td>
+                          <td className="py-2.5 pr-3">{s.total_messages}</td>
+                          <td className="py-2.5 pr-3 text-[#54656f]">
+                            {s.total_tokens_in} / {s.total_tokens_out}
                           </td>
-                          <td className="py-2 pr-3 capitalize">{c.sentiment.replace("_", " ")}</td>
-                          <td className="py-2 pr-3">
-                            <span
-                              className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${
-                                c.feedback_source === "Human Provided"
-                                  ? "bg-emerald-100 text-emerald-800"
-                                  : c.feedback_source === "AI Evaluated"
-                                  ? "bg-sky-100 text-sky-800"
-                                  : c.feedback_source.startsWith("Mixed")
-                                  ? "bg-violet-100 text-violet-800"
-                                  : "bg-slate-100 text-slate-600"
-                              }`}
-                            >
-                              {c.feedback_source}
+                          <td className="py-2.5 pr-3 font-semibold text-[#008069]">
+                            {formatCost(s.total_cost_usd)}
+                          </td>
+                          <td className="py-2.5 pr-3">{s.resume_count}</td>
+                          <td className="py-2.5 pr-2">
+                            <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
+                              {s.active_chats} active
                             </span>
-                          </td>
-                          <td className="py-2">
-                            {c.is_deleted ? (
-                              <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-800 ring-1 ring-amber-200">
-                                Cleared
-                              </span>
-                            ) : (
-                              <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
-                                Active
+                            {s.cleared_chats > 0 && (
+                              <span className="ml-1 rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-medium text-amber-800 ring-1 ring-amber-200">
+                                {s.cleared_chats} cleared
                               </span>
                             )}
                           </td>
