@@ -76,6 +76,7 @@ export function ChatView() {
     page_start: number;
     page_end: number;
     content: string;
+    source?: string;
   } | null>(null);
   const [escalateOpen, setEscalateOpen] = useState(false);
   const [escName, setEscName] = useState("");
