@@ -202,7 +202,7 @@ export function EvalsHealthView({
                   {formatCost(budget?.calculated_usd || 0)}
                 </div>
                 <div className="text-[10.5px] text-[#667781]">
-                  ₹{(budget?.calculated_inr || 0).toFixed(4)}
+                  ₹{(budget?.calculated_inr || 0).toFixed(4)} · current DB chats
                 </div>
               </div>
               <div className="rounded-lg bg-[#f8fafc] p-3">
@@ -213,7 +213,9 @@ export function EvalsHealthView({
                     : "See /v1/usage"}
                 </div>
                 <div className="text-[10.5px] text-[#667781]">
-                  Cap: $0.55 (₹50)
+                  {budget?.actual_proxy_usage
+                    ? `${String(budget.actual_proxy_usage.requests ?? 0)} all-time calls · ${formatCost(Number(budget.actual_proxy_usage.remaining_usd ?? 0))} left`
+                    : "Cap: $0.55 (₹50)"}
                 </div>
               </div>
             </div>

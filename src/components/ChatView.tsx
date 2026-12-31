@@ -17,6 +17,7 @@ import {
   PhoneCall,
   Send,
   Smile,
+  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -84,6 +85,7 @@ export function ChatView() {
   const [escReason, setEscReason] = useState("Want to speak with the Alumnx team");
   const [escBusy, setEscBusy] = useState(false);
   const [escDone, setEscDone] = useState(false);
+  const [promptsOpen, setPromptsOpen] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
@@ -252,6 +254,7 @@ export function ChatView() {
       onClick={() => {
         if (sidebarMenuOpen) setSidebarMenuOpen(false);
         if (chatMenuOpen) setChatMenuOpen(false);
+        if (promptsOpen) setPromptsOpen(false);
       }}
     >
       {/* Mobile backdrop */}
@@ -763,6 +766,41 @@ export function ChatView() {
           >
             <Paperclip className="h-5 w-5" />
           </button>
+
+          {/* Compact Quick-Prompts popover for effortless 1-click follow-ups */}
+          {messages.length > 0 && (
+            <div className="relative" onClick={(e) => e.stopPropagation()}>
+              <button
+                type="button"
+                disabled={sending || uploading}
+                onClick={() => setPromptsOpen((v) => !v)}
+                title="Quick prompts"
+                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[#008069] transition hover:bg-[#008069]/10 disabled:opacity-50"
+              >
+                <Sparkles className="h-4 w-4" />
+              </button>
+              {promptsOpen && (
+                <div className="absolute bottom-12 left-0 z-40 w-72 rounded-xl border border-[#e9edef] bg-white p-1.5 shadow-lg">
+                  <div className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wide text-[#667781]">
+                    Quick Prompts
+                  </div>
+                  {[...QUICK_PROMPTS, "When does it start?"].map((q) => (
+                    <button
+                      key={q}
+                      type="button"
+                      onClick={() => {
+                        setPromptsOpen(false);
+                        handleSend(q);
+                      }}
+                      className="block w-full rounded-lg px-2.5 py-1.5 text-left text-xs text-[#111b21] hover:bg-[#f0fdf4]"
+                    >
+                      {q}
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           <input
             type="text"
