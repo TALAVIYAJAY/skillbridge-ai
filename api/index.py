@@ -435,7 +435,7 @@ def chat(
             )
             grounded = False
     else:
-        rag = retrieve_kb_chunks(retrieval_query, top_k=4, use_dense=True)
+        rag = retrieve_kb_chunks(retrieval_query, top_k=5, use_dense=True)
         if rag.get("embed_tokens"):
             _log_usage(
                 conv_id, asst_msg_id, ws,

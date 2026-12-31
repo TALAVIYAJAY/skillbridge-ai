@@ -127,7 +127,8 @@ def _cosine_vec(a: list[float], b: list[float]) -> float:
 def resolve_followup_query(query: str, history: list[dict[str, str]]) -> str:
     """Resolve short pronoun follow-ups like 'When does it start?' using recent history.
 
-    Deterministic (0 extra LLM tokens, 0ms latency).
+    Deterministic (0 extra LLM tokens, 0ms latency). Prefers named entities from
+    the previous assistant reply (e.g. 'AI FDE Accelerator') over noisy old text.
     """
     if not history:
         return query
@@ -135,7 +136,26 @@ def resolve_followup_query(query: str, history: list[dict[str, str]]) -> str:
     words = q_l.split()
     has_pronoun = bool(re.search(r"\b(it|its|this|that|they|them|their|he|his|she|her|there|same)\b", q_l))
     if len(words) <= 8 and has_pronoun:
-        # Grab the most recent substantive user question
+        known_entities = [
+            "AI FDE Accelerator",
+            "Personalised AI Mentorship",
+            "AI Orchard Agent",
+            "FDE Talent Hunt",
+            "Vijender Pochampally",
+            "Pet Vet",
+            "WhatsApp agent",
+            "AgriGPT",
+        ]
+        found_entities: list[str] = []
+        for h in reversed(history[-4:]):
+            content_l = (h.get("content") or "").lower()
+            for ent in known_entities:
+                if ent.lower() in content_l and ent not in found_entities:
+                    found_entities.append(ent)
+            if found_entities:
+                break
+        if found_entities:
+            return f"{' '.join(found_entities[:2])} {query}"
         for h in reversed(history):
             if h.get("role") == "user":
                 prev = (h.get("content") or "").strip()
