@@ -50,6 +50,23 @@ const QUICK_PROMPTS = [
   "What is the weather in Mumbai today?",
 ];
 
+function formatChatTimestamp(iso?: string): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const now = new Date();
+  const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const startOfThatDay = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+  const diffDays = Math.round((startOfToday - startOfThatDay) / 86_400_000);
+  if (diffDays === 0) {
+    return d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+  }
+  if (diffDays === 1) {
+    return "Yesterday";
+  }
+  return d.toLocaleDateString([], { day: "numeric", month: "short" });
+}
+
 type ConfirmAction =
   | { type: "delete_one"; id: string; title: string }
   | { type: "clear_all" }
@@ -353,8 +370,13 @@ export function ChatView() {
                   }`}
                 >
                   <div className="min-w-0 flex-1 pr-2">
-                    <div className="truncate text-[13px] font-medium text-[#111b21]">
-                      {c.title}
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="truncate text-[13px] font-medium text-[#111b21]">
+                        {c.title}
+                      </div>
+                      <span className="shrink-0 text-[10.5px] text-[#667781]">
+                        {formatChatTimestamp(c.updated_at || c.created_at)}
+                      </span>
                     </div>
                     <div className="mt-0.5 flex items-center gap-2 text-[11px] text-[#667781]">
                       <span>{c.message_count} msgs</span>
