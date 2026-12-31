@@ -7,9 +7,14 @@ Run with live Gemini REST + Hybrid Vector Embeddings checks:
   python evals/run_evals.py --live
 """
 
+import os
 import sys
 import uuid
 from pathlib import Path
+
+# Always run evals on personal GEMINI_API_KEY (preserve Alumnx credit for live app)
+os.environ["ALUMNX_GEMINI_API_KEY"] = ""
+os.environ["ALUMNX_GEMINI_BASE_URL"] = ""
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))

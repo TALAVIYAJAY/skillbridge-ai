@@ -14,8 +14,10 @@ sys.path.insert(0, str(ROOT))
 
 import os
 
-# Force isolated local SQLite DB for E2E tests (never touches live Neon!)
+# Force isolated local SQLite DB + personal Gemini key (never touches live Neon or Alumnx credit!)
 os.environ.pop("DATABASE_URL", None)
+os.environ["ALUMNX_GEMINI_API_KEY"] = ""
+os.environ["ALUMNX_GEMINI_BASE_URL"] = ""
 
 from fastapi.testclient import TestClient
 

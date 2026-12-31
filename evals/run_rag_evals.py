@@ -5,9 +5,14 @@ Outputs verified metrics to evals/latest_report.json for /dashboard -> Evals & H
 """
 
 import json
+import os
 import sys
 from datetime import datetime, timezone
 from pathlib import Path
+
+# Always run offline RAGAS evals on personal GEMINI_API_KEY (preserve Alumnx credit)
+os.environ["ALUMNX_GEMINI_API_KEY"] = ""
+os.environ["ALUMNX_GEMINI_BASE_URL"] = ""
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
