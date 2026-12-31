@@ -35,6 +35,7 @@ from api.rag import (
     load_kb_embeddings,
     resolve_followup_query,
     retrieve_kb_chunks,
+    rewrite_followup_with_llm,
     summarize_history_chunk,
 )
 from api.resume_service import (
@@ -388,7 +389,10 @@ def chat(
     rolling_summary = str(latest_sum_row["summary_text"]) if latest_sum_row else ""
     history = all_history_rows[last_summarized_idx:][-8:]
 
-    retrieval_query = resolve_followup_query(user_text, history)
+    rw_res = rewrite_followup_with_llm(user_text, history) if (history and not is_greeting(user_text)) else {
+        "rewritten": user_text, "used_llm": False, "model": "deterministic", "tokens_in": 0, "tokens_out": 0, "cost_usd": 0.0, "latency_ms": 0
+    }
+    retrieval_query = rw_res["rewritten"]
     category = categorize_question(retrieval_query, is_resume=False)
     user_msg_id = str(uuid.uuid4())
     asst_msg_id = str(uuid.uuid4())
@@ -403,10 +407,20 @@ def chat(
         (user_msg_id, conv_id, ws, user_text, category, now),
     )
 
-    total_in = 0
-    total_out = 0
-    total_cost = 0.0
-    total_latency = 0
+    total_in = rw_res["tokens_in"]
+    total_out = rw_res["tokens_out"]
+    total_cost = rw_res["cost_usd"]
+    total_latency = rw_res["latency_ms"]
+    if rw_res.get("used_llm") and (rw_res["tokens_in"] or rw_res["tokens_out"]):
+        _log_usage(
+            conv_id, asst_msg_id, ws,
+            stage="query_rewrite",
+            model=rw_res["model"],
+            tokens_in=rw_res["tokens_in"],
+            tokens_out=rw_res["tokens_out"],
+            cost_usd=rw_res["cost_usd"],
+            latency_ms=rw_res["latency_ms"],
+        )
     sources: list[dict] = []
     jobs: list[dict] = []
     grounded = True

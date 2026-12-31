@@ -164,6 +164,80 @@ def resolve_followup_query(query: str, history: list[dict[str, str]]) -> str:
     return query
 
 
+def rewrite_followup_with_llm(query: str, history: list[dict[str, str]]) -> dict[str, Any]:
+    """Conditional micro query rewrite (~150 tokens) ONLY for short ambiguous follow-ups.
+
+    Returns {rewritten, used_llm, model, tokens_in, tokens_out, cost_usd, latency_ms}.
+    Standalone questions cost $0 and skip the LLM completely.
+    """
+    q_clean = (query or "").strip()
+    if not history or len(q_clean.split()) > 8:
+        return {
+            "rewritten": q_clean,
+            "used_llm": False,
+            "model": "deterministic",
+            "tokens_in": 0,
+            "tokens_out": 0,
+            "cost_usd": 0.0,
+            "latency_ms": 0,
+        }
+
+    q_l = q_clean.lower()
+    is_ambiguous = bool(
+        re.search(
+            r"\b(it|its|this|that|they|them|their|he|his|she|her|there|same|more|timing|online|offline|refund|duration|eligibility|certificate)\b",
+            q_l,
+        )
+    )
+    if not is_ambiguous:
+        return {
+            "rewritten": q_clean,
+            "used_llm": False,
+            "model": "deterministic",
+            "tokens_in": 0,
+            "tokens_out": 0,
+            "cost_usd": 0.0,
+            "latency_ms": 0,
+        }
+
+    # Try fast deterministic entity rewrite first; call Gemini only when no entity found or pronoun ambiguity exists
+    det_rewrite = resolve_followup_query(q_clean, history)
+    hist_lines = [
+        f"{'User' if h.get('role') == 'user' else 'Assistant'}: {(h.get('content') or '')[:220]}"
+        for h in history[-4:]
+    ]
+    prompt = (
+        "Rewrite the user's latest follow-up message into ONE short standalone search query "
+        "using the conversation context. Keep it under 14 words. Reply with ONLY the rewritten query.\n\n"
+        f"Conversation:\n" + "\n".join(hist_lines) + "\n\n"
+        f"Latest message: {q_clean}\n"
+        "Standalone query:"
+    )
+    res = generate_text(prompt=prompt, temperature=0.0, max_output_tokens=40, timeout=8.0)
+    if res["ok"] and res["text"]:
+        rw = res["text"].strip().strip('"').strip("'")
+        if rw and len(rw.split()) <= 20:
+            return {
+                "rewritten": rw,
+                "used_llm": True,
+                "model": res["model"],
+                "tokens_in": res["tokens_in"],
+                "tokens_out": res["tokens_out"],
+                "cost_usd": res["cost_usd"],
+                "latency_ms": res["latency_ms"],
+            }
+
+    return {
+        "rewritten": det_rewrite,
+        "used_llm": False,
+        "model": "deterministic-fallback",
+        "tokens_in": 0,
+        "tokens_out": 0,
+        "cost_usd": 0.0,
+        "latency_ms": 0,
+    }
+
+
 def retrieve_kb_chunks(
     query: str,
     top_k: int = 4,
