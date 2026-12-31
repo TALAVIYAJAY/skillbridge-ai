@@ -17,6 +17,7 @@ import {
   fetchAdminConversationDetail,
   fetchAdminSessions,
   formatCost,
+  formatShortTimestamp,
   formatTime,
 } from "@/lib/api";
 import type { AdminConversationDetail, AdminSession } from "@/types/app";
@@ -198,9 +199,12 @@ export function SessionInspector({
                   <span className="text-[12.5px] font-semibold text-[#111b21]">
                     {s.label}
                   </span>
-                  <span className="font-mono text-[10px] text-[#667781]">
-                    {s.short_id}
+                  <span className="shrink-0 text-[10px] text-[#667781]">
+                    {formatShortTimestamp(s.last_active_at)}
                   </span>
+                </div>
+                <div className="mt-0.5 font-mono text-[10px] text-[#8696a0]">
+                  {s.short_id}
                 </div>
                 <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[10.5px] text-[#54656f]">
                   <span>{s.total_chats} chats</span>
@@ -281,13 +285,18 @@ export function SessionInspector({
                     selected ? "border-l-4 border-l-[#0284c7] bg-[#f0f2f5]" : "hover:bg-[#f8fafc]"
                   }`}
                 >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="line-clamp-1 text-[12.5px] font-medium text-[#111b21]">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="line-clamp-1 flex-1 text-[12.5px] font-medium text-[#111b21]">
                       {c.title}
                     </div>
-                    {c.has_resume && (
-                      <FileText className="h-3.5 w-3.5 shrink-0 text-violet-600" />
-                    )}
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      {c.has_resume && (
+                        <FileText className="h-3.5 w-3.5 text-violet-600" />
+                      )}
+                      <span className="text-[10px] text-[#667781]">
+                        {formatShortTimestamp(c.updated_at || c.created_at)}
+                      </span>
+                    </div>
                   </div>
                   <div className="mt-1 flex flex-wrap items-center gap-x-2 text-[10.5px] text-[#667781]">
                     <span>{c.message_count} msgs</span>

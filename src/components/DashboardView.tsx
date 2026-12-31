@@ -27,7 +27,7 @@ import {
   ShieldCheck,
   UserCheck,
 } from "lucide-react";
-import { fetchAdminSessions, fetchAnalytics, formatCost } from "@/lib/api";
+import { fetchAdminSessions, fetchAnalytics, formatCost, formatShortTimestamp } from "@/lib/api";
 import type { AdminSession, AnalyticsData } from "@/types/app";
 import { EvalsHealthView } from "./EvalsHealthView";
 import { SessionInspector } from "./SessionInspector";
@@ -398,6 +398,7 @@ export function DashboardView() {
                         <th className="py-2 pr-3 font-semibold">Tokens (In/Out)</th>
                         <th className="py-2 pr-3 font-semibold">Total Cost</th>
                         <th className="py-2 pr-3 font-semibold">Resumes</th>
+                        <th className="py-2 pr-3 font-semibold">Last Active</th>
                         <th className="py-2 pr-2 font-semibold">Status</th>
                       </tr>
                     </thead>
@@ -423,6 +424,9 @@ export function DashboardView() {
                             {formatCost(s.total_cost_usd)}
                           </td>
                           <td className="py-2.5 pr-3">{s.resume_count}</td>
+                          <td className="py-2.5 pr-3 whitespace-nowrap text-[11px] text-[#667781]">
+                            {formatShortTimestamp(s.last_active_at)}
+                          </td>
                           <td className="py-2.5 pr-2">
                             <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[10px] font-medium text-emerald-700">
                               {s.active_chats} active
