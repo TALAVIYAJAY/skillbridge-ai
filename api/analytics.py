@@ -312,6 +312,7 @@ def get_admin_sessions() -> dict[str, Any]:
                 "total_tokens_out": 0,
                 "total_cost_usd": 0.0,
                 "resume_count": 0,
+                "first_seen_at": r["created_at"],
                 "last_active_at": r["updated_at"],
                 "chats": [],
             }
@@ -343,6 +344,8 @@ def get_admin_sessions() -> dict[str, Any]:
         s["total_tokens_out"] += tok_out
         s["total_cost_usd"] += cost
         s["resume_count"] += rc
+        if str(r["created_at"]) < str(s["first_seen_at"]):
+            s["first_seen_at"] = r["created_at"]
         if str(r["updated_at"]) > str(s["last_active_at"]):
             s["last_active_at"] = r["updated_at"]
 
@@ -365,12 +368,15 @@ def get_admin_sessions() -> dict[str, Any]:
             "updated_at": r["updated_at"],
         })
 
-    ordered = sorted(sessions_map.values(), key=lambda x: str(x["last_active_at"]), reverse=True)
-    for idx, s in enumerate(ordered, start=1):
+    # Assign permanent chronological Visitor #1, #2, #3... by earliest first_seen_at
+    by_first_seen = sorted(sessions_map.values(), key=lambda x: str(x["first_seen_at"]))
+    for idx, s in enumerate(by_first_seen, start=1):
         s["label"] = f"Visitor #{idx}"
         s["total_cost_usd"] = round(float(s["total_cost_usd"]), 6)
         s["total_cost_inr"] = usd_to_inr(float(s["total_cost_usd"]))
 
+    # Display list sorted by most recently active at the top
+    ordered = sorted(by_first_seen, key=lambda x: str(x["last_active_at"]), reverse=True)
     return {"total_sessions": len(ordered), "sessions": ordered}
 
 
