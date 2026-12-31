@@ -50,6 +50,27 @@ const QUICK_PROMPTS = [
   "What is the weather in Mumbai today?",
 ];
 
+const ACTIVE_CHAT_KEY = "skillbridge_active_chat_id";
+
+function saveActiveChatId(id: string | null) {
+  if (typeof window === "undefined") return;
+  try {
+    if (id) window.sessionStorage.setItem(ACTIVE_CHAT_KEY, id);
+    else window.sessionStorage.removeItem(ACTIVE_CHAT_KEY);
+  } catch {
+    // ignore storage errors
+  }
+}
+
+function getSavedActiveChatId(): string | null {
+  if (typeof window === "undefined") return null;
+  try {
+    return window.sessionStorage.getItem(ACTIVE_CHAT_KEY);
+  } catch {
+    return null;
+  }
+}
+
 function formatChatTimestamp(iso?: string): string {
   if (!iso) return "";
   const d = new Date(iso);
@@ -108,18 +129,27 @@ export function ChatView() {
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    refreshConversations();
+    refreshConversations(undefined, true);
   }, []);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages, sending, uploading]);
 
-  async function refreshConversations(selectId?: string | null) {
+  async function refreshConversations(selectId?: string | null, restoreOnMount = false) {
     try {
       setLoadingList(true);
       const list = await listConversations();
       setConversations(list);
+      if (restoreOnMount) {
+        const savedId = getSavedActiveChatId();
+        if (savedId && list.some((c) => c.id === savedId)) {
+          await openConversation(savedId);
+        } else if (savedId) {
+          saveActiveChatId(null);
+        }
+        return;
+      }
       if (selectId) {
         setActiveSummary(list.find((c) => c.id === selectId) || null);
       } else if (activeId) {
@@ -137,6 +167,7 @@ export function ChatView() {
     setChatMenuOpen(false);
     setError("");
     setActiveId(id);
+    saveActiveChatId(id);
     setLoadingChat(true);
     try {
       const data = await getConversation(id);
@@ -154,6 +185,7 @@ export function ChatView() {
     setSidebarMenuOpen(false);
     setChatMenuOpen(false);
     setActiveId(null);
+    saveActiveChatId(null);
     setActiveSummary(null);
     setMessages([]);
     setError("");
@@ -190,6 +222,7 @@ export function ChatView() {
     try {
       const res = await sendChatMessage(text, activeId);
       setActiveId(res.conversation_id);
+      saveActiveChatId(res.conversation_id);
       setMessages((prev) => [...prev, res.user_message, res.assistant_message]);
       await refreshConversations(res.conversation_id);
     } catch (err) {
@@ -208,6 +241,7 @@ export function ChatView() {
     try {
       const res = await uploadResume(file, activeId);
       setActiveId(res.conversation_id);
+      saveActiveChatId(res.conversation_id);
       setMessages((prev) => [...prev, res.user_message, res.assistant_message]);
       await refreshConversations(res.conversation_id);
     } catch (err) {
