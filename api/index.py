@@ -480,7 +480,10 @@ def chat(
                 latency_ms=5,
             )
         else:
-            rag = retrieve_kb_chunks(retrieval_query, top_k=5, use_dense=True)
+            # Wider top_k=10 on follow-up turns so multi-program schedules, timings,
+            # mentors, and "second program" answers are all in context with zero keyword hacks.
+            rag_top_k = 10 if history else 5
+            rag = retrieve_kb_chunks(retrieval_query, top_k=rag_top_k, use_dense=True)
             if rag.get("embed_tokens"):
                 _log_usage(
                     conv_id, asst_msg_id, ws,

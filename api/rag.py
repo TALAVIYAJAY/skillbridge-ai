@@ -37,7 +37,15 @@ REFUSAL_MESSAGE = (
 
 def _tokenize(text: str) -> list[str]:
     tokens = re.findall(r"[a-z0-9₹+.]+", (text or "").lower())
-    return [t for t in tokens if len(t) > 1 and t not in STOPWORDS]
+    out: list[str] = []
+    for t in tokens:
+        if len(t) <= 1 or t in STOPWORDS:
+            continue
+        # Lightweight general plural stemmer (e.g. certificates -> certificate, fees -> fee)
+        if len(t) > 4 and t.endswith("s") and not t.endswith(("ss", "us", "is", "rs")):
+            t = t[:-1]
+        out.append(t)
+    return out
 
 
 def load_kb() -> dict[str, Any]:
@@ -134,8 +142,10 @@ def resolve_followup_query(query: str, history: list[dict[str, str]]) -> str:
         return query
     q_l = (query or "").lower().strip()
     words = q_l.split()
+    # Skip forcing the first entity when user asks about another/second item in a list
+    asks_other_item = bool(re.search(r"\b(second|other|third|last|another|mentorship)\b", q_l))
     has_pronoun = bool(re.search(r"\b(it|its|this|that|they|them|their|he|his|she|her|there|same)\b", q_l))
-    if len(words) <= 8 and has_pronoun:
+    if len(words) <= 8 and has_pronoun and not asks_other_item:
         known_entities = [
             "AI FDE Accelerator",
             "Personalised AI Mentorship",
@@ -261,16 +271,9 @@ def retrieve_kb_chunks(
     """Hybrid RAG: BM25 + precomputed Gemini vector embeddings (fallback: char 3-gram) fused via RRF."""
     kb = load_kb()
     chunks = kb["chunks"]
-    # Lightweight 0-token schedule synonym expansion for BM25 only (kb-08 says
-    # "18 Jan to 26 Feb 2027" rather than the literal word "start").
-    bm25_query = query
-    q_low = (query or "").lower()
-    if any(w in q_low for w in ("start", "started", "starting", "batch", "cohort", "timing", "schedule", "demo day")):
-        bm25_query = f"{query} 18 jan 2027 6 weeks live schedule"
     q_tokens = _tokenize(query)
-    bm25_tokens = _tokenize(bm25_query)
 
-    bm25 = _bm25_scores(bm25_tokens, kb)
+    bm25 = _bm25_scores(q_tokens, kb)
     max_bm25 = max(bm25) if bm25 else 0.0
 
     dense_scores: list[float] = []
